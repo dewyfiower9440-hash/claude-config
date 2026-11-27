@@ -51,6 +51,8 @@ task: devenv-backlog
     - 오차단: `ls .env*`, `ls src/credentials*`, `git add src/id_*`, `rg -g /**/*.py`, 인터프리터 `-c` 문자열 안의 리터럴.
     - 그 밖: 깨진 payload에서 guard가 exit 0(fail-closed의 예외), 줄바꿈이나 `;`로 끝나는 게이트 실행이 unknown, `format_lint`의 `--extend-ignore I001`이 RUF100을 켠 프로젝트에서 `# noqa: I001`을 오탐, `tests/inproc.py`가 `python -I`에 없는 `sys.path` 항목을 준다(지금 결함은 없음), CI의 `Install-Module PSScriptAnalyzer`에 버전 없음, `planscope.load_key`가 읽기 실패 때도 새 키를 비원자적으로 쓴다, `approvals.MIN_KEY_BYTES`(16)와 생성 길이(32)의 차이, `is_repo_root`의 주석("Asked from git")이 사실과 다를 수 있다, SubagentStart 안내의 "%TEMP% 아래에만"(변수로 적으면 거부된다), `%TEMP%\claude-discipline`에 상태 파일 2만 3천여 개(원인 미확인).
 
+16. **서브셸이나 `time`으로 감싼 게이트는 증거로 잡히지 않는다(2026-11-27 `guard-false-positives` 단계 3, 사용자 결정으로 남김)**. `verification.evaluate`가 nested 명령을 빼고 판정한다. 그래서 `(gate)`, `time gate`, 그리고 이제 `time (gate)`도 "검사 아님"(None)이 된다. 통과로 잘못 기록되지는 않지만, 이 형태로 돌린 게이트가 실패해도 그 실패가 증거에 남지 않는다. 그 전에 `time (gate)`는 ParseError여서 "unknown"으로 기록됐다. 고치는 안: 최상위 명령이 서브셸 하나(앞에 `time`만 허용)이면 그 안의 명령열로 판정한다.
+
 ## C. 닫힌 계획에서 넘어온 것
 - 마스터의 미체크 4개: 3(P0 단계 계획 작성: 실제로는 P0 계획들이 끝났다, 표기만 남음), 5(P0-04 승인 수명), 12(P0-11 메모리를 전역·프로젝트로 분리, `verified_at`·`source`; 메모리 이동은 별도 승인), 26(P3-01, 위 A).
 - P4: P4-03 subagent 정의 정비, P4-04 subagent 실행·실패·완료 판정의 검증 보강, P4-05 skill을 실제 절차에 맞추기(v1.1에서 처리: `/commit`·`/plan` 호출을 hook이 그 순간에 알림, `docs/plans/2026-11-19-devenv-v1-1.md`), P4-06 skill·agent 문서의 회귀 테스트, P4-08 MCP 사용 기준과 쓰지 않는 서버 처리(연결 해제는 별도 승인; 사용 기준 쪽은 v1.1에서 처리: MCP 호출 기록과 의존성 추가 때 context7 알림, 서버 정리는 남음), P4-09 메모리 분리와 세션 시나리오 재확인, P4-10 마스터의 남은 것과 원인 미확인 2건, P4-11 강제 전환 준비. devenv-final의 단계 36~38이 P4-03·05·08의 일부를 다룬다(그 단계의 진행 기록 참조). P4-07(MCP 도구 권한 분류)은 `tests/test_mcp_permissions.py`가 고정하고 있다.

@@ -225,6 +225,13 @@ class _Bash(_Parser):
                 self.i += 3
             elif c == "<" and nxt == "<":
                 self._heredoc_start()
+            elif c == "<" and nxt == "(":
+                # process substitution `<(cmd)`: its commands run (nested, like $( )), and
+                # the outer command reads their output as a file. `>(cmd)` stays unread.
+                start = self.i
+                self.i += 2
+                self._nested_list(")")
+                self._add(s[start : self.i])
             elif c in "<>":
                 self._end_word()
                 j = self.i + 1
@@ -253,7 +260,10 @@ class _Bash(_Parser):
             elif c == ";":
                 self._end_cmd(";")
                 self.i += 2 if nxt == ";" else 1
-            elif c == "(" and self._word is None and not self._cur.words:
+            elif c == "(" and self._word is None and self._cur.words in ([], ["time"]):
+                # `time (a && b)` times a subshell and keeps its status: read as `(a && b)`.
+                # `!`, `if`, `while` before `(` change or hide the status: left unread.
+                self._cur.words = []
                 self.i += 1
                 self._nested_list(")")
             elif c == ")":

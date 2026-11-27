@@ -126,6 +126,53 @@ raises("bash: unterminated double quote", 'echo "abc')
 raises("bash: unterminated $(", "echo $(abc")
 raises("bash: stray )", "echo a)")
 
+# guard-false-positives 3: process substitution `<( )` and a subshell after a keyword
+c = parse("diff <(git show HEAD:a) b")
+check(
+    "bash: <( ) runs its commands, nested",
+    [x.words for x in c if x.nested],
+    [["git", "show", "HEAD:a"]],
+)
+check(
+    "bash: <( ) is one word of the outer command",
+    [x.words for x in c if not x.nested],
+    [["diff", "<(git show HEAD:a)", "b"]],
+)
+check(
+    "bash: two <( ) words",
+    [x.words for x in parse("diff <(a) <(b)") if not x.nested],
+    [["diff", "<(a)", "<(b)"]],
+)
+check(
+    "bash: a redirect from a file is still a redirect",
+    words(parse("cmd < in.txt")),
+    [["cmd", "<", "in.txt"]],
+)
+c = parse("time (a && b)")
+check(
+    "bash: time ( ) runs its commands, nested",
+    [(x.words, x.op_after) for x in c if x.nested],
+    [(["a"], "&&"), (["b"], None)],
+)
+check(
+    "bash: time ( ) leaves no command of its own (time keeps the status)",
+    [x.words for x in c if not x.nested],
+    [],
+)
+check(
+    "bash: time ( ) | tail: the subshell's last command feeds the pipe, as for ( ) | tail",
+    [(x.words, x.op_after) for x in parse("time (a) | tail -1")],
+    [(["a"], "|"), (["tail", "-1"], None)],
+)
+# `!`, `if`, `while` before ( ) change or hide the status: a check there must not read as
+# a plain one (verification), so they stay unread
+raises("bash: ! ( ) is not read", "! (python -I tests/run_all.py)")
+raises("bash: if ( ) is not read", "if (a); then b; fi")
+raises("bash: >( ) is not read", "diff >(tee x) a")
+raises("bash: a function definition is not read", "f(){ :; }")
+raises("bash: unterminated <(", "diff <(a b")
+raises("bash: ( after a plain word", "echo (a)")
+
 # ------------------------------------------------------------------ powershell
 c = parse("Get-ChildItem; Remove-Item x", "powershell")
 check("ps: ; splits", words(c), [["Get-ChildItem"], ["Remove-Item", "x"]])

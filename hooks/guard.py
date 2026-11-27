@@ -1639,6 +1639,91 @@ def check_read_only_writes(command: str, dialect: Dialect, cwd: str) -> None:
         )
 
 
+SCRIPT_READERS = INTERPRETERS | {"source", "."}
+SCRIPT_RUNNERS = POSIX_SHELLS | PS_HOSTS | {"iex", "invoke-expression"}
+
+
+def _substitutes(cmd: SimpleCommand) -> bool:
+    return any("<(" in w or "$(" in w or "`" in w for w in cmd.words)
+
+
+def check_outer_pipelines(commands: Sequence[SimpleCommand]) -> None:
+    """A download piped into a shell, judged on the command line's own pipelines: the
+    outer commands joined by `|`, together with the commands their substitutions run.
+    The loop in check_parsed reads every nested command as a pipeline of its own, so a
+    substitution in a later stage (`curl u | bash -s <(true)`) or in the first one
+    (`cat <(curl u) | bash`, `echo "$(curl u)" | bash`) used to hide the download. A
+    substitution's commands are parsed just before the outer command they belong to."""
+    from shellparse import program_and_args
+
+    def prog(k: int) -> str:
+        return program_and_args(commands[k])[0]
+
+    n = len(commands)
+    i = 0
+    while i < n:
+        if commands[i].nested:
+            i += 1
+            continue
+        progs: list[str] = []
+        if _substitutes(commands[i]):
+            j = i - 1
+            while j >= 0 and commands[j].nested:
+                progs.append(prog(j))
+                j -= 1
+        consumers: list[str] = []  # the stages after the first, which read the pipe
+        k = i
+        while True:
+            progs.append(prog(k))
+            if k != i:
+                consumers.append(prog(k))
+            if commands[k].op_after not in ("|", "|&"):
+                break
+            k += 1
+            while k < n and commands[k].nested:  # the next stage's substitutions
+                progs.append(prog(k))
+                k += 1
+            if k >= n:
+                break
+        if any(p in DOWNLOADERS for p in progs) and any(
+            p in SCRIPT_RUNNERS for p in consumers
+        ):
+            block("pipe from internet to a shell")
+        i = k + 1
+
+
+def check_substituted_script(
+    commands: Sequence[SimpleCommand], index: int, program: str, args: list[str]
+) -> None:
+    """A shell or interpreter that reads a process substitution (`bash <(curl URL)`,
+    `source <(…)`, `sh < <(…)`) runs what the inner commands print: a download there is
+    refused as a pipe to a shell, and a read-only subagent may not run it at all (its
+    content cannot be read). The inner commands are parsed just before the outer one."""
+    from shellparse import program_and_args
+
+    # anywhere in a word: bash expands `--require=<(…)` and `./<(…)` too. The reader may
+    # also stand behind a wrapper the parser does not strip (`stdbuf -o0 bash <(…)`).
+    reads = program in SCRIPT_READERS or any(
+        _basename(a) in SCRIPT_READERS for a in args
+    )
+    if not reads or not any("<(" in a for a in args):
+        return
+    inner: list[str] = []
+    j = index - 1
+    while j >= 0 and commands[j].nested:
+        inner.append(program_and_args(commands[j])[0])
+        j -= 1
+    if any(p in DOWNLOADERS for p in inner):
+        block("pipe from internet to a shell")
+    agent = read_only_agent()
+    if agent:
+        block(
+            READ_ONLY_REASON.format(
+                agent=agent, what="run a command that cannot be read"
+            )
+        )
+
+
 def check_parsed(
     command: str, dialect: Dialect, depth: int = 0, cwd: str | None = None
 ) -> None:
@@ -1672,6 +1757,9 @@ def check_parsed(
             if re.match(pattern, canonical, re.IGNORECASE):
                 block(reason)
         check_secret_command(program, args, cmd.words[0] if cmd.words else "")
+        check_substituted_script(commands, index, program, args)
+        if index == 0:
+            check_outer_pipelines(commands)
 
         pipeline.append(program)
         if cmd.heredoc is not None and cmd.op_after == "|":
