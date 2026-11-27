@@ -138,6 +138,15 @@ def ask(reason: str) -> None:
     sys.exit(0)
 
 
+def block_secret(token: str, reason: str) -> None:
+    """Refuse a secret-file hit. The protected folders (~/.claude/discipline, state) are in
+    SECRET_PATH_PATTERNS too, but are refused under their own reason, so the message says
+    what the folder is (guard-false-positives 1)."""
+    if _STATE_NAME.search(token):
+        block(PROTECTED_REASON.format(path=token))
+    block(reason)
+
+
 def is_secret_path(path: str) -> bool:
     p = path.replace("\\", "/")
     if any(re.search(a, p, re.IGNORECASE) for a in SECRET_ALLOW):
@@ -268,7 +277,7 @@ def legacy_check(cmd: str) -> None:
             block("command would print secrets or credentials")
     hit = tokens_look_secret(cmd)
     if hit:
-        block(f"command touches a secret file ({hit})")
+        block_secret(hit, f"command touches a secret file ({hit})")
     if re.search(r"\bgit\s+add\b.*(\s-f\b|--force)", cmd):
         block("git add --force can stage ignored secret files")
     if re.search(r"\bgit\s+commit\b", cmd):
@@ -614,6 +623,15 @@ GIT_READS = {
     "cherry",
 }  # fmt: skip
 GIT_SCOPE_FLAGS = {"--global", "--local", "--system", "--worktree"}  # `config` scopes
+# Built-in subcommands that write: an alias cannot take their names, so `git <one> -h`
+# is git's own usage text. Not `submodule`: a script in git-core (git 2.55), so with
+# `--exec-path` elsewhere an alias of that name runs instead.
+GIT_BUILTINS = {
+    "add", "am", "apply", "bisect", "branch", "checkout", "cherry-pick", "clean", "clone",
+    "commit", "config", "fetch", "gc", "init", "merge", "mv", "notes", "prune", "pull",
+    "push", "rebase", "reflog", "remote", "reset", "restore", "revert", "rm", "stash",
+    "switch", "tag", "worktree",
+}  # fmt: skip
 GIT_READ_FORMS = {  # subcommands that write unless used in one of these read forms
     "branch": {"", "-a", "-r", "-v", "-vv", "-l", "--list", "--all", "--remotes",
                "--show-current", "--contains", "--merged", "--no-merged"},
@@ -633,7 +651,19 @@ def read_only_agent() -> str | None:
     return agent if agent in READ_ONLY_AGENTS else None
 
 
-def ends_processes(program: str, args: list[str]) -> bool:
+def ends_processes(program: str, args: list[str], dialect: Dialect = "bash") -> bool:
+    if program == "kill" and dialect == "bash":
+        # signal 0 only checks that the process exists; only plain process ids may follow
+        # (`kill -0 -s 9 1` sends 9). In PowerShell `kill` is Stop-Process: no signal 0.
+        pids = (
+            args[1:]
+            if args[:1] == ["-0"]
+            else args[2:]
+            if args[:2] == ["-s", "0"]
+            else None
+        )
+        if pids and all(p.isdigit() for p in pids):
+            return False
     if program in KILLERS:
         return True
     low = [a.lower() for a in args]
@@ -649,6 +679,10 @@ def git_writes(sub: list[str]) -> bool:
     if not sub:
         return False
     head, rest = sub[0], sub[1:]
+    if rest == ["-h"] and head in GIT_BUILTINS:
+        # `git commit -h`: a built-in prints its usage text. Not `--help` (it starts the
+        # configured viewer, `man.<tool>.cmd`), not an alias (`git z -h` runs `!cmd -h`).
+        return False
     if any(a == "--output" or a.startswith("--output=") for a in rest):
         return True  # `git diff --output=x.patch`: a reading subcommand writing a file
     forms = GIT_READ_FORMS.get(head)
@@ -656,6 +690,10 @@ def git_writes(sub: list[str]) -> bool:
         return head not in GIT_READS
     if head == "config":
         rest = [a for a in rest if a not in GIT_SCOPE_FLAGS]  # `config --global --list`
+        if len(rest) == 1 and "." in rest[0] and not rest[0].startswith("-"):
+            # `git config core.autocrlf`: one key and no value reads it. A key has a dot;
+            # the subcommands (`edit`, `list`, `set`, ... since git 2.46) have none.
+            return False
     first = rest[0] if rest else ""
     if first.startswith("-") and head == "reflog":
         first = ""  # `git reflog -5` shows
@@ -1425,7 +1463,7 @@ def check_isolation(
     arguments that are message text or search patterns, not paths; `fed_by` is the command
     whose output is piped into this one."""
     agent = read_only_agent()
-    if ends_processes(program, args):
+    if ends_processes(program, args, dialect):
         if agent:
             block(READ_ONLY_REASON.format(agent=agent, what="end processes"))
         _asks.append(f"`{program}` ends processes")
@@ -1580,7 +1618,7 @@ def check_parsed(
             else:
                 hit = tokens_look_secret(cmd.heredoc)
                 if hit:
-                    block(f"command touches a secret file ({hit})")
+                    block_secret(hit, f"command touches a secret file ({hit})")
 
         data = message_value_indexes(program, args)
         data |= {k - 1 for k in search_patterns([program, *args]) if k >= 1}
@@ -1620,13 +1658,15 @@ def check_parsed(
                 for t in re.split(r"[\s'\"<>|;&()=,]+", w)
             ):
                 if tok and is_secret_path(tok):
-                    block(f"command touches a secret file ({tok})")
+                    block_secret(tok, f"command touches a secret file ({tok})")
                 # git's `<revision>:<path>` and `-L<range>:<path>` name a file too
                 path = tok.rpartition(":")[2] if program == "git" else ""
                 if path and path != tok and is_secret_path(path):
-                    block(f"command touches a secret file ({path})")
+                    block_secret(path, f"command touches a secret file ({path})")
         if is_secret_path(cmd.words[0]) if cmd.words else False:
-            block(f"command touches a secret file ({cmd.words[0]})")
+            block_secret(
+                cmd.words[0], f"command touches a secret file ({cmd.words[0]})"
+            )
 
         if program == "git":
             sub = git_subcommand(args)
@@ -1844,7 +1884,7 @@ def main() -> None:
     elif tool in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = ti.get("file_path") or ti.get("notebook_path") or ""
         if path and is_secret_path(path):
-            block(f"access to secret file {path}")
+            block_secret(str(path), f"access to secret file {path}")
         full = as_path(str(path), str(_ctx["cwd"])) if path else None
         if full and in_protected(full):
             block(PROTECTED_REASON.format(path=path))
@@ -1858,7 +1898,7 @@ def main() -> None:
         target = " ".join(str(ti.get(k, "")) for k in keys)
         hit = tokens_look_secret(target)
         if hit:
-            block(f"search targets a secret file ({hit})")
+            block_secret(hit, f"search targets a secret file ({hit})")
         where = as_path(str(ti.get("path") or "."), str(_ctx["cwd"]))
         if where and in_protected(where):
             block(PROTECTED_REASON.format(path=ti.get("path")))

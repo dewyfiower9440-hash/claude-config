@@ -1274,5 +1274,66 @@ print(
     "R-T7 a payload that is not JSON is still no objection ->",
     p.returncode,
 )
+
+# ---- guard-false-positives (2026-11-27): over-blocks found by replaying the transcripts'
+# blocked calls, each with the near forms that must stay refused.
+GFP_CASES: list[tuple[str, tuple[str, dict], str | None, str]] = [
+    # step 1: git's help and one-key config reads, `kill -0`
+    ("GFP-1 git commit -h", sh("git commit -h"), REVIEWER, "allow"),
+    ("GFP-1 git commit --help starts a viewer", sh("git commit --help"), REVIEWER, "deny"),
+    ("GFP-1 git <alias> -h runs the alias", sh("git z -h"), REVIEWER, "deny"),
+    ("GFP-1 git -c alias -h runs the alias", sh("git -c alias.z=!touch-x z -h"), REVIEWER, "deny"),
+    ("GFP-1 git config one key", sh("git config core.autocrlf"), REVIEWER, "allow"),
+    ("GFP-1 git config --global one key", sh("git config --global core.autocrlf"), REVIEWER, "allow"),
+    ("GFP-1 git config key value writes", sh("git config core.x v"), REVIEWER, "deny"),
+    ("GFP-1 git config --unset writes", sh("git config --unset x"), REVIEWER, "deny"),
+    ("GFP-1 git commit -m -h writes", sh("git commit -m -h"), REVIEWER, "deny"),
+    ("GFP-1 git commit -h x writes", sh("git commit -h -a"), REVIEWER, "deny"),
+    ("GFP-1 kill -0 checks only", sh("kill -0 1234"), REVIEWER, "allow"),
+    ("GFP-1 kill -s 0 checks only", sh("kill -s 0 1234"), REVIEWER, "allow"),
+    ("GFP-1 kill -0 asks nothing in the main session", sh("kill -0 1234"), None, "allow"),
+    ("GFP-1 kill -9 ends", sh("kill -9 1"), REVIEWER, "deny"),
+    ("GFP-1 kill ends", sh("kill 1"), REVIEWER, "deny"),
+    ("GFP-1 kill -0 then kill ends", sh("kill -0 1 && kill 1"), REVIEWER, "deny"),
+    ("GFP-1 taskkill ends", sh("taskkill /PID 1"), REVIEWER, "deny"),
+    # the step-1 review's bypasses (2026-11-27), each reproduced against real git and bash
+    ("GFP-1 kill -0 -s 9 kills", sh("kill -0 -s 9 1"), REVIEWER, "deny"),
+    ("GFP-1 kill -0 -s KILL kills", sh("kill -0 -s KILL 1"), REVIEWER, "deny"),
+    ("GFP-1 kill -0 -n 9 kills", sh("kill -0 -n 9 1"), REVIEWER, "deny"),
+    ("GFP-1 kill -s 0 -s 9 kills", sh("kill -s 0 -s 9 1"), REVIEWER, "deny"),
+    ("GFP-1 kill -0 two pids checks only", sh("kill -0 1 2"), REVIEWER, "allow"),
+    ("GFP-1 PowerShell kill is Stop-Process", ps("kill -0 , 1234"), REVIEWER, "deny"),
+    ("GFP-1 PowerShell kill -0 is Stop-Process", ps("kill -0 1234"), REVIEWER, "deny"),
+    ("GFP-1 git config edit runs the editor", sh("git config edit"), REVIEWER, "deny"),
+    ("GFP-1 git config edit --global runs the editor", sh("git config edit --global"), REVIEWER, "deny"),
+    ("GFP-1 git config list (no dot) is a subcommand", sh("git config list"), REVIEWER, "deny"),
+    ("GFP-1 git submodule is a script, an alias can stand in", sh("git -c alias.submodule=!x submodule -h"), REVIEWER, "deny"),
+]  # fmt: skip
+for label, (tool, ti), agent, want in GFP_CASES:
+    got = answer(tool, ti, agent, ELSEWHERE)
+    ok = got == want
+    fails += not ok
+    print(("OK  " if ok else "FAIL"), label, "->", got, "" if ok else f"(want {want})")
+# step 1: the protected folder is refused as one, not as "a secret file"
+for label, (tool, ti) in (
+    ("GFP-1 reason: $env:USERPROFILE\\.claude\\discipline", ps('$d="$env:USERPROFILE\\.claude\\discipline"; Test-Path $d')),
+    ("GFP-1 reason: Read of the discipline folder", ("Read", {"file_path": f"{CLAUDE}/discipline/x"})),
+):  # fmt: skip
+    p = subprocess.run(
+        [sys.executable, GUARD],
+        input=json.dumps({"tool_name": tool, "tool_input": ti, "cwd": ELSEWHERE}),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    ok = (
+        p.returncode == 2
+        and "protected folder" in p.stderr
+        and "secret file" not in p.stderr
+    )
+    fails += not ok
+    print(("OK  " if ok else "FAIL"), label, "->", p.returncode, p.stderr.strip()[:90])
 print("FAILURES:", fails)
 sys.exit(1 if fails else 0)
