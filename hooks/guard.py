@@ -431,16 +431,40 @@ GIT_NAME_QUERIES: dict[str, tuple[set[str], tuple[str, ...], set[str]]] = {
 }
 
 
-def git_names_only(cmd: object, args: list[str]) -> bool:
+# What may read a names-only git listing through a pipe: they print parts of the names,
+# never open them (`xargs cat`, a shell or anything else would).
+NAME_FILTERS = {"head", "tail", "wc", "sort", "uniq", "grep", "cut"}
+
+
+def _downstream(commands: Sequence[SimpleCommand], index: int) -> list[str] | None:
+    """The programs commands[index]'s output is piped through, in order; None when a stage
+    has a substitution in it (its nested commands are parsed just before the stage)."""
+    from shellparse import program_and_args
+
+    out: list[str] = []
+    j = index
+    while commands[j].op_after in ("|", "|&"):
+        j += 1
+        if j >= len(commands) or commands[j].nested:
+            return None
+        out.append(program_and_args(commands[j])[0])
+    return out
+
+
+def git_names_only(
+    cmd: object, args: list[str], downstream: list[str] | None = None
+) -> bool:
     """True for one plain `git log` / `git ls-files` / `git check-ignore` whose arguments
     may name a secret file without the command being able to print it: git called directly
     (no VAR=value prefix, no wrapper), no global option but `-C <dir>`, only allow-listed
-    flags, nothing substituted or redirected, not nested, and its output not piped on."""
+    flags, nothing substituted or redirected, not nested, and its output piped on only
+    through NAME_FILTERS (`downstream`: those programs, as _downstream gives them)."""
     words = getattr(cmd, "words", None) or []
+    piped = getattr(cmd, "op_after", None) in ("|", "|&")
     if (
         getattr(cmd, "nested", True)
         or getattr(cmd, "heredoc", None) is not None
-        or getattr(cmd, "op_after", None) in ("|", "|&")
+        or (piped and (not downstream or not set(downstream) <= NAME_FILTERS))
         or len(words) != len(args) + 1
         or any(re.search(r"[<>$`]", a) or a in REDIRECTS for a in args)
     ):
@@ -1179,6 +1203,66 @@ def glob_reaches_secret(word: str, dot_free: bool = False) -> str | None:
 
 
 SCRIPT_PROGRAMS = {"sed", "awk", "gawk", "perl"}  # their first plain word is a script
+# The Python launchers, whose code (`python -c X`, a heredoc) Python's own tokenizer reads.
+# Other interpreters' code is read as text: without a tokenizer, a string holding a shell
+# command (`system("type c.key (x")`) cannot be told from a call (review of step 2).
+PYTHONS = {"python", "python3", "py"}
+
+
+def without_calls(code: str) -> str:
+    """Python code with the dotted names it calls (`handoff.key(x)`) blanked out, for the
+    secret-name check. Strings and comments are left as they are, so a path in a string
+    (`open("c.key")`, `os.system("type c.key (x")`) and a name not called (`x = c.key`)
+    stay; code the tokenizer cannot read is returned unchanged."""
+    import io
+    import tokenize
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return code
+    starts = [
+        0
+    ]  # the same lines the tokenizer read (`splitlines` also splits at \r, \f)
+    for line in io.StringIO(code).readlines():
+        starts.append(starts[-1] + len(line))
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(tokens):
+        j = i
+        while (
+            j + 2 < len(tokens)
+            and tokens[j].type == tokenize.NAME
+            and tokens[j + 1].exact_type == tokenize.DOT
+            and tokens[j + 2].type == tokenize.NAME
+        ):
+            j += 2  # NAME (. NAME)+
+        if j > i and j + 1 < len(tokens) and tokens[j + 1].exact_type == tokenize.LPAR:
+            (r0, c0), (r1, c1) = tokens[i].start, tokens[j].end
+            spans.append((starts[r0 - 1] + c0, starts[r1 - 1] + c1))
+        i = max(j, i + 1)
+    for a, b in reversed(spans):
+        code = code[:a] + " " * (b - a) + code[b:]
+    return code
+
+
+def code_indexes(program: str, args: list[str]) -> set[int]:
+    """The argument that is Python code on the command line (`python -I -c X`): the one
+    after the first `-c` among the interpreter's own options. After a script, `-m mod` or
+    `-`, and after the code itself, every word is the program's (`sys.argv`), not code."""
+    if program not in PYTHONS:
+        return set()
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a == "-c":
+            return {k + 1} if k + 1 < len(args) else set()
+        if a in ("-m", "-", "--") or not a.startswith("-"):
+            return set()
+        # `-X v`, `-W v`, and a cluster ending in one (`-IW v`), take the next word
+        valued = a == "--check-hash-based-pycs" or re.fullmatch(r"-[A-Za-z0-9]*[WX]", a)
+        k += 2 if valued else 1
+    return set()
 
 
 def script_indexes(program: str, args: list[str]) -> set[int]:
@@ -1616,7 +1700,10 @@ def check_parsed(
             elif program in PS_HOSTS:
                 check_parsed(cmd.heredoc, "powershell", depth + 1, here)
             else:
-                hit = tokens_look_secret(cmd.heredoc)
+                body = cmd.heredoc
+                hit = tokens_look_secret(
+                    without_calls(body) if program in PYTHONS else body
+                )
                 if hit:
                     block_secret(hit, f"command touches a secret file ({hit})")
 
@@ -1645,13 +1732,16 @@ def check_parsed(
                     block(
                         f"command touches a secret file (the filter {chosen} selects {hit})"
                     )
-        if program == "git" and git_names_only(cmd, args):
+        if program == "git" and git_names_only(cmd, args, _downstream(commands, index)):
             data = set(range(len(args)))  # names a file, cannot print it
         fed_by = _feeder(commands, index)
         check_isolation(program, args, dialect, here, data, fed_by)
+        code = code_indexes(program, args)
         for k, arg in enumerate(args):
             if k in data or program in LISTING_PROGRAMS:
                 continue
+            if k in code:
+                arg = without_calls(arg)
             for tok in (
                 t
                 for w in _words(arg, dialect, here)

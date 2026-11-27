@@ -44,7 +44,7 @@ task: guard-false-positives
     - 거부 유지: `git config core.x v`, `git commit -m -h`, `git config --unset x`, `kill -9 1`, `kill 1`, `taskkill /PID 1`
     - 메시지: `$env:USERPROFILE\.claude\discipline`은 계속 deny이고, 이유에 "protected folder"가 들어간다.
   - 검증: `python -I tests/test_guard.py` → FAILURES: 0
-- [ ] 2. 코드 본문의 호출 이름과 이름만 보는 git 파이프를 고친다(오탐 1, 2).
+- [x] 2. 코드 본문의 호출 이름과 이름만 보는 git 파이프를 고친다(오탐 1, 2).
   - 파일: hooks/guard.py, tests/test_guard.py
   - 내용:
     - 셸이 아닌 인터프리터(python, node 등)의 heredoc 본문과 `-c` 코드는, 비밀 검사 전에 `(` 바로 앞의 점 이름(`a.b(`, `x.y.key(`)을 지운다. 따옴표 안의 경로(`open("c.key")`)는 그대로 검사된다.
@@ -91,4 +91,5 @@ task: guard-false-positives
 
 ## 진행 기록
 <!-- /implement appends one line per step: date, step, commit sha, deviations -->
-- 2026-11-27 단계 1: `block_secret` helper, `kill -0`/`kill -s 0`, `git <builtin> -h`, `git config <key>` 읽기 — 편차: `--help`는 허용하지 않음(설정된 뷰어 `man.<tool>.cmd`를 실행할 수 있음). `-h`도 별칭이 아닌 내장 subcommand(`GIT_BUILTINS`)일 때만 허용(`git z -h`는 별칭 `!cmd`를 실행). 둘 다 거부 유지 테스트로 고정. 단계 1 리뷰(code-reviewer, fix first)의 CONFIRMED 4건을 고침: `kill -0 -s 9 1`(신호 0 뒤에는 숫자 PID만), PowerShell `kill`(Stop-Process 별칭이라 예외는 bash에서만), `git config edit`(키에는 점이 있어야 함), `submodule`(git-core의 스크립트라 `GIT_BUILTINS`에서 뺌). `tests/test_guard.py` FAILURES: 0. 범위 밖 변경: 게이트 D10(`docs/plans` 맨 위 계획 10개 이하)이 이 계획 파일로 11개가 되어 실패했다. 사용자 결정(2026-11-27)에 따라 `2026-11-25-lost-approval-block.md`를 `docs/plans/archive/`로 옮김.
+- 2026-11-27 단계 1: `block_secret` helper, `kill -0`/`kill -s 0`, `git <builtin> -h`, `git config <key>` 읽기 — 편차: `--help`는 허용하지 않음(설정된 뷰어 `man.<tool>.cmd`를 실행할 수 있음). `-h`도 별칭이 아닌 내장 subcommand(`GIT_BUILTINS`)일 때만 허용(`git z -h`는 별칭 `!cmd`를 실행). 둘 다 거부 유지 테스트로 고정. 단계 1 리뷰(code-reviewer, fix first)의 CONFIRMED 4건을 고침: `kill -0 -s 9 1`(신호 0 뒤에는 숫자 PID만), PowerShell `kill`(Stop-Process 별칭이라 예외는 bash에서만), `git config edit`(키에는 점이 있어야 함), `submodule`(git-core의 스크립트라 `GIT_BUILTINS`에서 뺌). `tests/test_guard.py` FAILURES: 0. 범위 밖 변경: 게이트 D10(`docs/plans` 맨 위 계획 10개 이하)이 이 계획 파일로 11개가 되어 실패했다. 사용자 결정(2026-11-27)에 따라 `2026-11-25-lost-approval-block.md`를 `docs/plans/archive/`로 옮김. 커밋 aed6236.
+- 2026-11-27 단계 2: `without_calls`(Python `tokenize`로 `NAME(.NAME)+(`만 지움), `code_indexes`, `_downstream` + `git_names_only(…, downstream)`(`NAME_FILTERS`만 허용). 편차: 계획은 "셸이 아닌 인터프리터(python, node 등)"였으나 Python만으로 좁힘. 단계 2 리뷰(fix first)의 CONFIRMED 2건 때문이다: 정규식이 문자열 안의 `os.system('type c.key (x')`까지 지웠고, `cmd` heredoc에도 적용됐다. 토크나이저가 없는 node/ruby/perl/cmd 코드는 HEAD처럼 그대로 검사한다(`node -e "x.pem()"`은 계속 deny). 재리뷰 지적도 고침: 코드로 보는 것은 인터프리터 옵션 중 첫 `-c` 뒤의 단어뿐이다(두 번째 `-c`, `-m mod -c`, 스크립트 뒤 `-c`는 sys.argv 데이터). `-X`, `-W`, `-IW` 같은 cluster는 값을 하나 받는다. `tests/test_guard.py` FAILURES: 0, 전체 게이트 통과(2778 checks, cluster 수정 전).
