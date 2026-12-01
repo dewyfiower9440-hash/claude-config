@@ -431,40 +431,96 @@ GIT_NAME_QUERIES: dict[str, tuple[set[str], tuple[str, ...], set[str]]] = {
 }
 
 
-# What may read a names-only git listing through a pipe: they print parts of the names,
-# never open them (`xargs cat`, a shell or anything else would).
-NAME_FILTERS = {"head", "tail", "wc", "sort", "uniq", "grep", "cut"}
+# What may read a names-only git listing through a pipe, and with which options: these
+# print parts of the names and never open them. Not `xargs cat`, a shell, and not every
+# option of the filters either: GNU `sort`/`wc --files0-from=-` open the names they read,
+# `sort -o`/`--compress-program` write or run (final review and audit, 2026-11-27).
+# program -> (flag letters that take no value, flags that take the next word, positionals)
+NAME_FILTERS: dict[str, tuple[str, set[str], int]] = {
+    "head": ("qv", {"-n", "-c"}, 0),
+    "tail": ("qv", {"-n", "-c"}, 0),
+    "wc": ("lwcm", set(), 0),
+    "sort": ("urnfb", set(), 0),
+    "uniq": ("cudi", set(), 0),
+    "grep": ("civEFnwxoqh", {"-e", "-m"}, 1),  # one pattern, no file operand
+    "cut": ("", {"-d", "-f", "-c"}, 0),
+}
 
 
-def _downstream(commands: Sequence[SimpleCommand], index: int) -> list[str] | None:
-    """The programs commands[index]'s output is piped through, in order; None when a stage
-    has a substitution in it (its nested commands are parsed just before the stage)."""
+def name_filter_ok(program: str, args: list[str]) -> bool:
+    """Whether `program args` only cuts down the names it reads (NAME_FILTERS)."""
+    spec = NAME_FILTERS.get(program)
+    if spec is None:
+        return False
+    letters, valued, positionals = spec
+    if "-e" in valued and any(a.startswith("-e") for a in args):
+        positionals = (
+            0  # `grep -e P FILE`, `grep -eP FILE`: a plain word there is a file
+        )
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a in valued:
+            k += 2
+            continue
+        if any(a.startswith(v) and len(a) > len(v) for v in valued):
+            pass  # `-n3`, `-d,`, `-f1`: the value attached
+        elif re.fullmatch(r"-\d+", a) and program in ("head", "tail"):
+            pass  # `head -3`
+        elif re.fullmatch(r"-[A-Za-z]+", a) and set(a[1:]) <= set(letters):
+            pass
+        elif not a.startswith("-") and positionals > 0:
+            positionals -= 1
+        else:
+            return False
+        k += 1
+    return True
+
+
+def _downstream(
+    commands: Sequence[SimpleCommand], index: int
+) -> list[tuple[str, list[str]]] | None:
+    """The stages commands[index]'s output is piped through, as (program, args), in order;
+    None when a stage has a substitution in it (its nested commands come just before it)."""
     from shellparse import program_and_args
 
-    out: list[str] = []
+    out: list[tuple[str, list[str]]] = []
     j = index
     while commands[j].op_after in ("|", "|&"):
         j += 1
         if j >= len(commands) or commands[j].nested:
             return None
-        out.append(program_and_args(commands[j])[0])
+        program, args = program_and_args(commands[j])
+        if len(commands[j].words) != len(args) + 1:
+            # a wrapper, keyword or VAR= the parser stripped: `xargs head` hands the
+            # names to head as files (re-audit, 2026-11-27)
+            return None
+        out.append((program, args))
     return out
 
 
 def git_names_only(
-    cmd: object, args: list[str], downstream: list[str] | None = None
+    cmd: object,
+    args: list[str],
+    downstream: list[tuple[str, list[str]]] | None = None,
 ) -> bool:
     """True for one plain `git log` / `git ls-files` / `git check-ignore` whose arguments
     may name a secret file without the command being able to print it: git called directly
     (no VAR=value prefix, no wrapper), no global option but `-C <dir>`, only allow-listed
     flags, nothing substituted or redirected, not nested, and its output piped on only
-    through NAME_FILTERS (`downstream`: those programs, as _downstream gives them)."""
+    through name filters (`downstream`, as _downstream gives it; see name_filter_ok). A
+    piped `--format`/`--pretty` is not a list of names: its text is the caller's."""
     words = getattr(cmd, "words", None) or []
     piped = getattr(cmd, "op_after", None) in ("|", "|&")
+    if piped and (
+        not downstream
+        or not all(name_filter_ok(p, a) for p, a in downstream)
+        or any(a.startswith(("--format", "--pretty")) for a in args)
+    ):
+        return False
     if (
         getattr(cmd, "nested", True)
         or getattr(cmd, "heredoc", None) is not None
-        or (piped and (not downstream or not set(downstream) <= NAME_FILTERS))
         or len(words) != len(args) + 1
         or any(re.search(r"[<>$`]", a) or a in REDIRECTS for a in args)
     ):
@@ -1246,6 +1302,27 @@ def without_calls(code: str) -> str:
     return code
 
 
+def python_reads_code(args: list[str]) -> bool:
+    """Whether Python reads its program from stdin (a heredoc is code): no `-c`, no `-m`,
+    no script before a `-` or the end. With `python -c X <<E` or `python run.py <<E` the
+    heredoc is the program's data (final review)."""
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a == "-":
+            return True
+        if a in ("-c", "-m", "--") or not a.startswith("-"):
+            return False
+        valued = a == "--check-hash-based-pycs" or re.fullmatch(r"-[A-Za-z0-9]*[WX]", a)
+        if not valued and not a.startswith("--") and re.match(r"-[A-Za-z0-9]*?[cm]", a):
+            # `-Ic`, `-mjson.tool`, `-cimport sys; …`: the code or module flag, its value
+            # attached or not (a `c`/`m` inside an attached -W/-X value reads as one too:
+            # the stricter way)
+            return False
+        k += 2 if valued else 1
+    return True
+
+
 def code_indexes(program: str, args: list[str]) -> set[int]:
     """The argument that is Python code on the command line (`python -I -c X`): the one
     after the first `-c` among the interpreter's own options. After a script, `-m mod` or
@@ -1641,6 +1718,35 @@ def check_read_only_writes(command: str, dialect: Dialect, cwd: str) -> None:
 
 SCRIPT_READERS = INTERPRETERS | {"source", "."}
 SCRIPT_RUNNERS = POSIX_SHELLS | PS_HOSTS | {"iex", "invoke-expression"}
+# What a read-only subagent may feed a `<( )` to: programs that read it as data (sed only
+# without a script file, see check_substituted_script).
+SUBSTITUTION_DATA_READERS = {
+    "diff",
+    "cmp",
+    "comm",
+    "cat",
+    "head",
+    "tail",
+    "grep",
+    "sed",
+}
+
+
+def sed_reads_script(arg: str) -> bool:
+    """Whether one sed argument names a script file: `-f`, a short cluster with `f`
+    before any value (`-nf<(…)`, `-f<(…)`), or `--file` and the abbreviations GNU
+    getopt_long accepts for it (`--fi`, `--fil=…`; re-review, 2026-11-27)."""
+    if arg.startswith("--"):
+        name = arg.split("=", 1)[0]
+        return len(name) >= 4 and "--file".startswith(name)
+    if not arg.startswith("-"):
+        return False
+    for ch in arg[1:]:
+        if ch == "f":
+            return True
+        if ch in "eli":  # the rest of the word is this option's value
+            return False
+    return False
 
 
 def _substitutes(cmd: SimpleCommand) -> bool:
@@ -1703,10 +1809,25 @@ def check_substituted_script(
 
     # anywhere in a word: bash expands `--require=<(…)` and `./<(…)` too. The reader may
     # also stand behind a wrapper the parser does not strip (`stdbuf -o0 bash <(…)`).
+    # all the words: a wrapper stripped by the parser can leave the `<( )` in the program's
+    # place (`xargs -a <(echo f) rm`: program `<(echo f)`, args `rm`)
+    if not any("<(" in w for w in commands[index].words):
+        return
     reads = program in SCRIPT_READERS or any(
         _basename(a) in SCRIPT_READERS for a in args
     )
-    if not reads or not any("<(" in a for a in args):
+    agent = read_only_agent()
+    if not reads:
+        # final audit: `awk -f <(…)`, `sed -f <(…)`, `xargs -a <(…) rm`, `make -f`, `curl
+        # -K`, `sort --files0-from=<(…)` read a program or names from it. A read-only agent's
+        # <( ) feeds only programs that read it as data.
+        sed_script = program == "sed" and any(sed_reads_script(a) for a in args)
+        if agent and (program not in SUBSTITUTION_DATA_READERS or sed_script):
+            block(
+                READ_ONLY_REASON.format(
+                    agent=agent, what="run a command that cannot be read"
+                )
+            )
         return
     inner: list[str] = []
     j = index - 1
@@ -1715,7 +1836,6 @@ def check_substituted_script(
         j -= 1
     if any(p in DOWNLOADERS for p in inner):
         block("pipe from internet to a shell")
-    agent = read_only_agent()
     if agent:
         block(
             READ_ONLY_REASON.format(
@@ -1789,9 +1909,8 @@ def check_parsed(
                 check_parsed(cmd.heredoc, "powershell", depth + 1, here)
             else:
                 body = cmd.heredoc
-                hit = tokens_look_secret(
-                    without_calls(body) if program in PYTHONS else body
-                )
+                code = program in PYTHONS and python_reads_code(args)
+                hit = tokens_look_secret(without_calls(body) if code else body)
                 if hit:
                     block_secret(hit, f"command touches a secret file ({hit})")
 
@@ -1820,7 +1939,13 @@ def check_parsed(
                     block(
                         f"command touches a secret file (the filter {chosen} selects {hit})"
                     )
-        if program == "git" and git_names_only(cmd, args, _downstream(commands, index)):
+        downstream = _downstream(commands, index)
+        if downstream and not (index == 0 and len(commands) == 1 + len(downstream)):
+            # final audit: piped on, the listing is names only when that pipeline is the
+            # whole line; a statement before it can redefine a filter (`function head {
+            # xargs cat; }`, an alias, PATH). Each tool call starts a fresh shell.
+            downstream = []
+        if program == "git" and git_names_only(cmd, args, downstream):
             data = set(range(len(args)))  # names a file, cannot print it
         fed_by = _feeder(commands, index)
         check_isolation(program, args, dialect, here, data, fed_by)
