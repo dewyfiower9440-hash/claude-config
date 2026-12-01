@@ -753,9 +753,14 @@ import io, os, sys
 sys.argv = [sys.argv[1], "post"]
 sys.path.insert(0, os.path.dirname(sys.argv[0]))
 sys.stdin = io.TextIOWrapper(io.BytesIO(os.environ["PAYLOAD"].encode()), encoding="utf-8")
-def no_fsync(fd):
-    raise OSError(28, "No space left on device")
-os.fsync = no_fsync
+_replace = os.replace
+def disk_full(src, dst, *args, **kwargs):
+    # the state file's save fails as on a full disk; the missed-event note (also written
+    # with os.replace, to a name without .json) still gets through
+    if str(dst).endswith(".json"):
+        raise OSError(28, "No space left on device")
+    return _replace(src, dst, *args, **kwargs)
+os.replace = disk_full
 import runpy
 runpy.run_path(sys.argv[0], run_name="__main__")
 """

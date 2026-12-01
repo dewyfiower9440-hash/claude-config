@@ -21,6 +21,8 @@ Confirming a finding by running something: `python -I -c ...` or a file you writ
 
 Documentation: read official docs with WebFetch and library docs with context7 (`resolve-library-id`, then `query-docs`); never download them with `curl -o` or another writer (the guard refuses a read-only agent's writes). A behaviour the docs do not state stays 미확인.
 
+In the claude-config repository, run its test modules with `python -I tests/run_all.py --only test_x [test_y ...]`, never `python -I tests/test_x.py` alone: alone, many modules use fixed folders and break a gate the main session runs at the same time (2026-12-01).
+
 A change to `hooks/guard.py` or `hooks/shellparse.py`: replay your inputs against the base revision with `python -I tests/guard_replay.py --base <rev> <cases.jsonl>` (a case file you write under the temp folder; build secret file names inside it). Report every `OPENED` line (refused or asked before, allowed now) as a finding or say why it is intended.
 
 ## When a command is refused

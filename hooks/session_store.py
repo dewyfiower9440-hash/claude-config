@@ -176,13 +176,14 @@ def keep_copy(path: Path, raw: bytes, label: str) -> Path | None:
 
 
 def save(path: Path, state: dict[str, Any]) -> None:
-    """Write the whole state atomically (temp file, fsync, replace)."""
+    """Write the whole state atomically (temp file, replace). No fsync (speed-p2): the
+    replace already keeps a process that dies mid-save from leaving a torn file, and every
+    hook event saves, so the fsync cost ~40 ms each time. A file left unreadable by a power
+    loss is handled like any lost state (reset, then held until the gate passes)."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{_token_hex(4)}.tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(json.dumps(state))
-            f.flush()
-            os.fsync(f.fileno())
         # Windows: a reader (notify, a scanner) may hold the target. Tried again until
         # SAVE_BUDGET_S has passed (three quick tries were often not enough, and a save
         # that fails is a missed event: the next run starts from a reset).

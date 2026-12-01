@@ -584,6 +584,53 @@ for bad_value in (
         got = "refused" if e.code else "exit 0"
     check(f"GATE_WORKERS={bad_value!a} is refused", got, "refused")  # cp949-safe
 
+# speed-p2 (2026-12-01): the modules run on the hooks' own interpreter when it is there,
+# and `--only` runs some modules with a run's own folders (reviews ran modules alone, on
+# fixed folders, and broke a gate running at the same time).
+FAKE_PY = TMP / "py313" / "python.exe"
+FAKE_PY.parent.mkdir()
+FAKE_PY.write_text("", encoding="utf-8")
+settings = (
+    '{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", '
+    '"command": "' + FAKE_PY.as_posix() + ' -I C:/x/hooks/guard.py"}]}]}}'
+)
+check(
+    "P2-1 the hooks' interpreter: the path the first PreToolUse command names, when it "
+    "exists; else this one (CI, a missing path, settings that cannot be read)",
+    [
+        run_all.hook_interpreter(settings),
+        run_all.hook_interpreter(settings.replace("py313", "missing")),
+        run_all.hook_interpreter("{not json"),
+        run_all.hook_interpreter('{"hooks": {}}'),
+    ],
+    [FAKE_PY.as_posix(), None, None, None],
+)
+check(
+    "P2-2 `--only` names modules of the list; an unknown name or none is refused",
+    [
+        run_all.only_modules(["--only", "test_guard", "test_shellparse"]),
+        run_all.only_modules([]),
+    ],
+    [["test_guard", "test_shellparse"], None],
+)
+for bad_args, said in (
+    (["--only"], "usage:"),
+    (["--only", "test_nope"], "not a module of the gate: test_nope"),
+    (["--bogus"], "usage:"),
+):
+    err = io.StringIO()  # the message goes to stderr: kept off this module's own output
+    try:
+        with contextlib.redirect_stderr(err):
+            run_all.only_modules(bad_args)
+        got = "accepted"
+    except SystemExit as e:
+        got = e.code
+    check(
+        f"P2-2 {bad_args} -> exit 2, saying why",
+        (got, said in err.getvalue()),
+        (2, True),
+    )
+
 shutil.rmtree(TMP, ignore_errors=True)
 print("FAILURES:", fails)
 sys.exit(1 if fails else 0)

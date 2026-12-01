@@ -1,15 +1,22 @@
 """Quality gate for the claude-config repository (also used by CI).
 
     python -I tests/run_all.py
+    python -I tests/run_all.py --only test_x [test_y ...]   (some modules; not the gate)
 
 Runs ruff (lint + format check) on hooks/ and tests/, then every hook test script.
 test_guard_corpus.py runs only when this machine's transcripts exist (local-only).
 Exit code 0 only when every step passed.
+
+`--only` runs the named modules the way the gate does (a run's own temp and work folders,
+so a run beside the gate does not collide with it) and no ruff; it prints "ONLY", never
+"GATE", and is no gate evidence (the hooks accept the declared command line only).
+The modules run on the hooks' own interpreter (settings.json) when it is on this machine.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import stat
@@ -251,6 +258,45 @@ def _retry_writable(func: Callable[[str], object], path: str, _exc: object) -> N
         return
 
 
+def hook_interpreter(settings_text: str) -> str | None:
+    """The interpreter the live hooks run on: the first word of the first PreToolUse hook
+    command in settings.json, when that file exists here. None otherwise (CI, where the
+    path is this machine's; settings that cannot be read)."""
+    try:
+        command = json.loads(settings_text)["hooks"]["PreToolUse"][0]["hooks"][0][
+            "command"
+        ]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    first = str(command).split(" -I ", 1)[0].strip().strip('"')
+    return first if first and os.path.isfile(first) else None
+
+
+def module_python() -> str:
+    """The modules run on the hooks' interpreter when it is here (speed-p2: `python` on PATH
+    was 3.14 while the hooks and CI run 3.13), else on this one."""
+    try:
+        text = (ROOT / "settings.json").read_text(encoding="utf-8")
+    except OSError:
+        return sys.executable
+    return hook_interpreter(text) or sys.executable
+
+
+def only_modules(argv: list[str]) -> list[str] | None:
+    """The modules of `--only m1 m2 ...`; None without arguments (the gate). Anything else,
+    an unknown module or none named, exits 2."""
+    if not argv:
+        return None
+    if argv[0] != "--only" or len(argv) < 2:
+        print("usage: run_all.py [--only test_x ...]", file=sys.stderr)
+        sys.exit(2)
+    unknown = [n for n in argv[1:] if n not in TESTS]
+    if unknown:
+        print(f"not a module of the gate: {', '.join(unknown)}", file=sys.stderr)
+        sys.exit(2)
+    return list(dict.fromkeys(argv[1:]))
+
+
 def run_tests(names: list[str], workers: int, tests_dir: Path = ROOT / "tests") -> bool:
     """Run every module (slow ones submitted first), report in the declared order.
 
@@ -276,6 +322,8 @@ def run_tests(names: list[str], workers: int, tests_dir: Path = ROOT / "tests") 
         "GATE_WORK_ROOT": work,
         "GATE_TMP_ROOT": inside,
     }
+    python = module_python()
+    print(f"modules run on {python}")
     started = time.monotonic()
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -283,7 +331,7 @@ def run_tests(names: list[str], workers: int, tests_dir: Path = ROOT / "tests") 
                 n: pool.submit(
                     run_one,
                     n,
-                    [sys.executable, "-I", str(tests_dir / f"{n}.py")],
+                    [python, "-I", str(tests_dir / f"{n}.py")],
                     env,
                     time_limit(n),
                 )
@@ -335,6 +383,11 @@ def console() -> None:
 
 def main() -> None:
     console()
+    only = only_modules(sys.argv[1:])
+    if only is not None:
+        ok = run_tests(only, workers_from_env(os.environ))
+        print("ONLY", "PASSED" if ok else "FAILED", "(not the gate)")
+        sys.exit(0 if ok else 1)
     ruff = shutil.which("ruff")
     if not ruff:
         sys.exit("ruff is not on PATH")
