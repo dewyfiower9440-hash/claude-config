@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 task: claude-md-gotchas
 ---
 
@@ -59,7 +59,7 @@ task: claude-md-gotchas
   - 검증: `python -I tests/test_docs_consistency.py` → FAILURES: 0(D5 포함). `git status`에 `.claude/CLAUDE.md`가 추적 후보로 보인다.
 - [x] 4. 전체 게이트, `code-reviewer` 리뷰, 커밋.
   - 검증: `python -I tests/run_all.py` → GATE PASSED
-- [ ] 5. 진행 기록을 남기고 계획을 닫는다. Gotchas는 이번에 옮긴 파일에 이미 더했으므로 따로 없다.
+- [x] 5. 진행 기록을 남기고 계획을 닫는다. Gotchas는 이번에 옮긴 파일에 이미 더했으므로 따로 없다.
 
 ## 리스크와 대응
 - **live에서 이 파일이 읽히는지 미확인:** live `~/.claude`를 작업 폴더로 연 세션에서 `~/.claude/.claude/CLAUDE.md`가 로드되는지는 문서에 없다. 이 저장소의 개발은 작업 트리에서 하므로 그쪽에서 확인한다.
@@ -76,4 +76,5 @@ task: claude-md-gotchas
 - 2026-12-01 단계 1: `2026-11-27-format-lint-fix-only.md`를 archive로 옮김. 계획대로.
 - 2026-12-01 단계 2: D5에 세 검사를 추가하고 실패를 확인함(3건). 편차: "기존 세 줄이 바뀌지 않음"은 테스트에 세 줄 전문을 복제하지 않고, 각 교훈의 특징 문구로 고정했다. 글자 그대로인지는 단계 3에서 `cmp`로 한 번 확인했다(VERBATIM).
 - 2026-12-01 단계 3: `.claude/CLAUDE.md` 생성(세 줄 그대로 + 2026-12-01 guard 교훈 한 줄), 루트에서 Gotchas 절 제거와 Release 절 안내 한 줄 추가(100 → 96줄), `.gitignore` 허용 목록, `final_check.py`, backlog B.1 한 줄. 편차: 기존 검사 D4가 import 정렬 Gotcha 문구를 루트에서 찾고 있어, 읽는 대상을 `.claude/CLAUDE.md`로 옮겼다(검사 내용은 그대로).
-- 2026-12-01 단계 4: code-reviewer 판정 ship. low 지적 1건 반영: `git check-ignore`에 `--no-index`를 붙였다(없으면 커밋 뒤 추적 파일은 늘 "무시 안 됨"으로 나옴; 임시 저장소에서 index 1 / no-index 0으로 확인). 재리뷰 추가 지적 없음. 전체 게이트 통과(2869 checks). 범위 밖으로 남김: 테스트 주석 3곳의 "(CLAUDE.md Gotchas)" 표기(`tests/bench_hooks.py:49`, `tests/test_ci_classify.py:39`, `tests/test_session_context.py:13`). 프로젝트 CLAUDE.md를 가리키는 말이라 틀리지는 않지만 이제 정확한 위치는 `.claude/CLAUDE.md`다.
+- 2026-12-01 단계 4: code-reviewer 판정 ship. low 지적 1건 반영: `git check-ignore`에 `--no-index`를 붙였다(없으면 커밋 뒤 추적 파일은 늘 "무시 안 됨"으로 나옴; 임시 저장소에서 index 1 / no-index 0으로 확인). 재리뷰 추가 지적 없음. 전체 게이트 통과(2869 checks). 범위 밖으로 남김: 테스트 주석 3곳의 "(CLAUDE.md Gotchas)" 표기(`tests/bench_hooks.py:49`, `tests/test_ci_classify.py:39`, `tests/test_session_context.py:13`). 프로젝트 CLAUDE.md를 가리키는 말이라 틀리지는 않지만 이제 정확한 위치는 `.claude/CLAUDE.md`다. 커밋 71e4473.
+- 2026-12-01 단계 5: 따로 더할 Gotchas는 없다(교훈 한 줄은 단계 3에서 새 파일에 넣음). 병합과 push는 비목표로 남긴다. 병합 뒤 확인할 것(validate, 미확인): 작업 트리에서 새 세션을 열고 `/context all`의 Memory files에 `.claude/CLAUDE.md`가 있는지 본다.
