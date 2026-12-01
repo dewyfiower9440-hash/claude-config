@@ -231,11 +231,18 @@ for name in ("python", "typescript", "powershell"):
     )
 for marker in (
     "## 2a. Learning loop",
-    "## Gotchas",
     "## 2b. Context hygiene",
     "docs/plans/",
 ):
     rec("PASS" if marker in cm else "FAIL", f"CLAUDE.md contains {marker!r}")
+# this repository's Gotchas live in its own project file since 2026-12-01
+repo_memory = CLAUDE / ".claude" / "CLAUDE.md"
+rec(
+    "PASS"
+    if repo_memory.is_file() and "## Gotchas" in repo_memory.read_text(encoding="utf-8")
+    else "FAIL",
+    "~/.claude/.claude/CLAUDE.md holds this repository's Gotchas",
+)
 for skill, marker in (
     ("plan", "status: in-progress"),
     ("implement", "Stop conditions"),

@@ -1,0 +1,9 @@
+# This config repository (~/.claude itself): project notes
+
+Read only in sessions of this repository (the work tree `C:\dev\_wt\claude-config`). The global rules, the `## Release` steps and the `## Verification` gate stay in the repository's top-level `CLAUDE.md`, which every session of every project reads; what only matters here lives in this file.
+
+## Gotchas
+- A test that prints non-ASCII (Korean check names or values) dies with UnicodeEncodeError on the CI console (cp1252) → `sys.stdout.reconfigure(errors="backslashreplace")` at the top of the test script (2026-11-14)
+- A test comparing a `%TEMP%` path with a key the hook recorded failed only on CI (same file, different spelling of the path) → compare both sides through `os.path.realpath` (2026-11-14)
+- `ruff check` sorts `import discipline` as first-party only where `~/.claude/discipline/` exists, so an import block that passes locally fails I001 on CI → keep `import approvals` and `import discipline` in separate blocks in test scripts, with a statement between them, not only a blank line (2026-11-15); to see what CI will see, lint from a folder that has no `discipline/`: `cd <an empty folder> && ruff check --isolated --select I <this repository>/tests` (2026-11-16: the trap came back); the pinned ruff's default rule set has no E7 rules (no E711), so a test sample of a rule still reported right after an edit uses one of the default set, such as F601 (2026-11-27)
+- Relaxing a guard rule, or teaching `shellparse` a new form, reopened refusals that a ParseError or a blanket rule had covered (`bash <(curl u)`, `cat <(curl u) | bash`, `sort --files0-from=-`), four review rounds in a row → have the reviewer replay the same inputs against the guard at the base commit and the work tree and report "refused before, allowed now"; tell it to build secret names by concatenation, the live guard refuses literal ones in its own probes (2026-12-01)

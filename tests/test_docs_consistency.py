@@ -489,11 +489,17 @@ check(
     "ahead (the approved plan's text quotes that decision); never force-push." in rules,
     True,
 )
+# this repository's Gotchas moved to its project file `.claude/CLAUDE.md` (2026-12-01)
+_repo_notes_path = REPO / ".claude" / "CLAUDE.md"
+repo_notes = (
+    _repo_notes_path.read_text(encoding="utf-8") if _repo_notes_path.is_file() else ""
+)
 check(
     "D4 the import-sorting trap: the check that shows what CI sees runs from an empty folder",
     (
-        "lint from a folder that has no `discipline/`" in rules,
-        "`ruff check --isolated --select I tests` shows what CI will see" in rules,
+        "lint from a folder that has no `discipline/`" in repo_notes,
+        "`ruff check --isolated --select I tests` shows what CI will see"
+        in rules + repo_notes,
     ),
     (True, False),
 )
@@ -508,6 +514,44 @@ check(
     f"D5 the rules stay within {MAX_RULE_LINES} lines",
     len(rules.splitlines()) <= MAX_RULE_LINES,
     True,
+)
+# claude-md-gotchas (2026-12-01): this repository's Gotchas live in its own project file,
+# `.claude/CLAUDE.md`, read only in sessions of this repository; the rules above are read
+# in every session of every project (`repo_notes`, read for D4 above).
+check(
+    "D5 the rules hold no Gotchas section, and point to where this repository keeps them",
+    (
+        bool(re.search(r"^## Gotchas", rules, re.MULTILINE)),
+        "`.claude/CLAUDE.md`" in rules,
+    ),
+    (False, True),
+)
+check(
+    "D5 ... `.claude/CLAUDE.md` holds them: the section and the lessons moved there",
+    (
+        bool(re.search(r"^## Gotchas", repo_notes, re.MULTILINE)),
+        [
+            marker in repo_notes
+            for marker in (
+                "UnicodeEncodeError on the CI console (cp1252)",
+                "compare both sides through `os.path.realpath`",
+                "keep `import approvals` and `import discipline` in separate blocks",
+            )
+        ],
+    ),
+    (True, [True, True, True]),
+)
+ignored = subprocess.run(
+    # --no-index: judge by the .gitignore rules alone; a tracked file otherwise always
+    # reads as "not ignored", so a whitelist line removed later would go unnoticed
+    ["git", "-C", str(REPO), "check-ignore", "-q", "--no-index", ".claude/CLAUDE.md"],
+    capture_output=True,
+    check=False,
+)
+check(
+    "D5 ... and git tracks it (the whitelist in .gitignore lets it through)",
+    ignored.returncode,
+    1,  # 1: not ignored; 0 would mean ignored
 )
 
 # ---------------------------------------------------------------- skills vs hooks (fix-b)

@@ -28,6 +28,7 @@ task: devenv-backlog
    - `## Gotchas`·`## Release`(1.7KB, 이 저장소 전용인데 전역 파일이라 모든 프로젝트에서 읽힌다)를 저장소 문서로 옮기고 포인터만: 학습 루프(§2a)가 Gotchas를 `CLAUDE.md`에 적게 되어 있어 그 문장도 같이 바뀐다.
    - §1.6과 §2의 hook 내부 동작 설명(약 0.8KB)을 `hooks/retention.md`로.
    - 셋을 다 해도 약 9.9KB다. 8KB에는 규칙 문장 자체를 줄여야 닿는다.
+   - → 2026-12-01 `claude-md-gotchas`(`docs/plans/2026-12-01-claude-md-gotchas.md`)에서 `## Gotchas`만 이 저장소의 프로젝트 파일 `.claude/CLAUDE.md`로 옮겼다(D5 100줄 한도에 차서 Gotchas를 더 적을 수 없었다). `## Release`는 잠김 복구 안내라 전역에 남겼다. 나머지 후보는 그대로 남아 있다.
 2. **가드가 다루지 않는 입력(단계 16, 사용자 결정으로 미룸; 지금 판정은 허용이고 `tests/test_guard.py`에 그대로 적혀 있다)**: `set`, `export -p`, `python -c "print(os.environ)"`, `python -c "print(open('.e'+'nv').read())"`, `[Environment]::GetEnvironmentVariables()`, `$env:GITHUB_TOKEN`, `git add -A`, `~/.claude`에서의 `python -c "…listdir('state')"`와 `git grep`, `Read ~/.claude/history.jsonl`.
 3. **pyright 오류 110건**(단계 7; hooks 15, tests 95; 1.1.414). 대부분 테스트가 동적으로 불러온 모듈과 `dict | None` 반환값을 그대로 쓰는 데서 나온다. 억제 주석 없이 0으로 만든 뒤 게이트 단계로.
 4. **hook 지연 30% 단축 미달(단계 30)**: pre 408 → 약 325ms(−20%), post·prompt는 거의 그대로. 남은 것: 프로세스 시작과 import 약 115ms, post 안의 ruff 두 번 약 300ms, 상태 파일 열기 26~76ms(원인 미확인). `content_map`의 실행 내 메모는 하지 않았다(두 번 계산하는 경로가 있는지 미확인).

@@ -83,16 +83,12 @@ No preamble, no restating the request, no self-praise, no long explanations unle
 - **Adaptive policies:** automation limits, budgets, retries, timeouts and routing are judged from measured evidence and re-tuned; fixed numbers are only initial priors.
 - **No heredoc patches:** never patch files through a shell heredoc (`python - <<'EOF'`, `cat > f <<'EOF'`) when the content has any backslash; heredocs here have mangled `\n`, Windows paths and `\0` into real newlines, tabs and NUL bytes. Use Edit/Write; if a script is needed, write it to a file with Write, then read back what it wrote (repr) and `ast.parse` touched Python modules. The pre hook refuses such a patch (`python -c`, a python/`cat`/`tee` heredoc writing a file with a backslash) once per command; rerunning the same command passes (`CLAUDE_INLINE_PATCH=block`; `notify` or `off`).
 
-## Gotchas (this config repository, ~/.claude itself)
-- A test that prints non-ASCII (Korean check names or values) dies with UnicodeEncodeError on the CI console (cp1252) → `sys.stdout.reconfigure(errors="backslashreplace")` at the top of the test script (2026-11-14)
-- A test comparing a `%TEMP%` path with a key the hook recorded failed only on CI (same file, different spelling of the path) → compare both sides through `os.path.realpath` (2026-11-14)
-- `ruff check` sorts `import discipline` as first-party only where `~/.claude/discipline/` exists, so an import block that passes locally fails I001 on CI → keep `import approvals` and `import discipline` in separate blocks in test scripts, with a statement between them, not only a blank line (2026-11-15); to see what CI will see, lint from a folder that has no `discipline/`: `cd <an empty folder> && ruff check --isolated --select I <this repository>/tests` (2026-11-16: the trap came back); the pinned ruff's default rule set has no E7 rules (no E711), so a test sample of a rule still reported right after an edit uses one of the default set, such as F601 (2026-11-27)
-
 ## Release (this config repository, ~/.claude itself)
 - The live hooks run from `~/.claude`'s working tree: never edit them there. Change them in the work tree `C:\dev\_wt\claude-config` (its own branch).
 - Only a commit that passed the gate in the work tree reaches `main`: `git -C ~/.claude merge --ff-only <branch>`, then push and follow CI.
 - Locked out (the guard and the pre hook block when they fail, `onFailure: "block"`; every tool call is refused): in your own terminal, `git -C ~/.claude checkout <last good commit> -- hooks settings.json`, then fix in the work tree.
 - In a hurry: run the changed module's tests, merge, and run the full gate right after. SessionStart announces uncommitted changes under `~/.claude/hooks` or in `settings.json`.
+- This repository's Gotchas (§2a) live in its own project file, `.claude/CLAUDE.md`, not here.
 
 ## Verification
 <!-- Applies only to this config repository, ~/.claude itself. Read by hooks/verification.py for edits under ~/.claude; the heading must be exactly `## Verification`. Other projects declare their own in their CLAUDE.md. -->

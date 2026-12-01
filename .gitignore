@@ -3,6 +3,10 @@
 /*
 !/.gitignore
 !/CLAUDE.md
+# This repository's own project notes (its Gotchas); nothing else under .claude/.
+!/.claude/
+/.claude/*
+!/.claude/CLAUDE.md
 !/settings.json
 !/rules/
 !/hooks/
