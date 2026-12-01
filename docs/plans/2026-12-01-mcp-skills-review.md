@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 task: mcp-skills-review
 ---
 
@@ -63,11 +63,11 @@ task: mcp-skills-review
 - [x] 5. 전체 게이트, `code-reviewer` 리뷰, 커밋.
   - 권한 변경이므로 `security-auditor`도 함께 돌린다.
   - 검증: `python -I tests/run_all.py` → GATE PASSED
-- [ ] 6. user 범위에서 GitHub MCP 등록을 뺀다(데이터 변경 범위).
+- [x] 6. user 범위에서 GitHub MCP 등록을 뺀다(데이터 변경 범위).
   - 실행: `claude mcp remove github -s user`
   - 검증: `claude mcp list`에 github이 없고, context7·playwright는 Connected
   - 영향: 실행 뒤 새로 여는 세션부터 GitHub MCP 도구가 없다(지금 열린 세션은 시작할 때 이미 붙어 있음).
-- [ ] 7. 진행 기록과 Gotchas(검증된 교훈이 있고 D5 한도 안일 때만)를 남기고 계획을 닫는다.
+- [x] 7. 진행 기록과 Gotchas(검증된 교훈이 있고 D5 한도 안일 때만)를 남기고 계획을 닫는다.
 
 ## 리스크와 대응
 - **live 설정과 어긋나는 기간:** live `settings.json`은 병합 전까지 GitHub ask 규칙을 그대로 갖는다. 서버가 없으니 그 규칙은 아무 일도 하지 않는다(무해).
@@ -85,4 +85,6 @@ task: mcp-skills-review
 - 2026-12-01 단계 2: M6 기대를 playwright만으로, 새 검사 M9(github allow/ask 없음, deny 유지; code-reviewer 지적으로 M8 → M9로 바꿈, M8은 다른 검사 묶음이 씀). `mcp_tools.json`에서 github 제거(playwright 항목 바이트 동일), `SERVERS`에서 제거, ask 18개 제거. 편차: security-auditor(PASS WITH FIXES)의 권고와 사용자 결정(2026-12-01)에 따라 deny에 서버 전체 `mcp__github`를 더했다(계획은 `delete_repository` 하나만 남기는 것이었음). github이라는 이름으로 서버가 다시 붙어도 쓰기 도구가 확인 없이 열리지 않게 하려는 것이다. `final_check.py`도 그 deny를 확인한다. 감사의 MEDIUM(반영 순서)은 단계 6(등록 제거)을 병합보다 먼저 하는 이 계획의 순서로 충족된다.
 - 2026-12-01 단계 3: `final_check.py` MCP 목록을 context7·playwright로 바꾸고, github 등록이 남아 있으면 WARN. 안내서 두 줄을 `gh` CLI로 바꿈. 계획대로.
 - 2026-12-01 단계 4: `SKILLS.md`에 문서 대조 절을 추가함. 계획대로.
-- 2026-12-01 단계 5: 전체 게이트 통과(2866 checks). code-reviewer 판정 ship(지적 M8 → M9 반영). security-auditor는 PASS WITH FIXES였고, 서버 전체 deny를 반영한 뒤 재확인에서 PASS.
+- 2026-12-01 단계 5: 전체 게이트 통과(2866 checks). code-reviewer 판정 ship(지적 M8 → M9 반영). security-auditor는 PASS WITH FIXES였고, 서버 전체 deny를 반영한 뒤 재확인에서 PASS. code-reviewer 재리뷰의 low 지적(`mcp_inventory.py` 복원 안내에 deny 해제가 빠짐)도 고쳤다. 공식 문서 확인(claude-code-guide; code.claude.com/docs/en/permissions, /permission-modes): `mcp__<server>`는 그 서버의 모든 도구에 일치하고, deny는 `bypassPermissions`를 포함한 모든 모드에서 먼저 적용된다. 규칙 없는 MCP 도구의 기본 동작은 문서에 명시되어 있지 않다(미확인; 서버 전체 deny가 있어 이번 변경에는 영향 없음). 전체 게이트 통과(2866 checks). 커밋 4a19378.
+- 2026-12-01 단계 6: `claude mcp remove github -s user` → "Removed MCP server github from user config"(rc 0). `claude mcp list`: context7·playwright Connected, github 없음.
+- 2026-12-01 단계 7: Gotchas 추가 없음. 새로 검증된 일반 교훈이 없고, `CLAUDE.md`가 D5 한도(100줄)에 차 있다. 병합(`/release-hooks`)과 push는 비목표로 남김. 병합할 때는 등록 제거가 이미 끝났으므로 반영 순서 위험은 없다.
