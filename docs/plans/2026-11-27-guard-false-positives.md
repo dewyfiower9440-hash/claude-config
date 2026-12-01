@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 task: guard-false-positives
 ---
 
@@ -66,7 +66,7 @@ task: guard-false-positives
   - 검증:
     - `python -I tests/test_shellparse.py`와 `python -I tests/test_guard.py` → FAILURES: 0
     - 파서는 discipline, verification, shellwrites도 쓰므로 전체 게이트 `python -I tests/run_all.py` → GATE PASSED
-- [ ] 4. 리뷰하고 기록한 뒤 계획을 닫는다.
+- [x] 4. 리뷰하고 기록한 뒤 계획을 닫는다.
   - 파일: CLAUDE.md(Gotchas, 이번에 검증된 교훈이 있을 때만), 이 계획 파일
   - 내용:
     - 단계 1~3 전체 diff에 `code-reviewer`를 돌리고, 확인된 지적을 고친 뒤 고친 부분만 재리뷰한다.
@@ -100,3 +100,5 @@ task: guard-false-positives
   - 읽기 전용 subagent의 `<( )`는 데이터 리더(diff, cmp, comm, cat, head, tail, grep, `-f` 없는 sed)에게만 허용한다(`awk -f <(…)`, `xargs -a <(…) rm` 차단).
   - 재리뷰 판정: ship / PASS. 전체 게이트 통과(2865 checks).
   - 범위 밖으로 남김(16393f0에도 있음): 파이프 없는 이름 예외의 `function git { cat "$3"; }; git ls-files -- <secret>`. 읽기 전용 subagent의 `echo x | sh`, `sed -n '1e …'`/`'w f'`, `xargs rm`. `git ls-files -oi --exclude-standard | xargs cat`.
+  - Gotchas는 추가하지 못함: `CLAUDE.md`가 D5 한도(100줄)에 차 있다. 남길 교훈은 이것이다. guard 규칙을 완화하거나 파서에 새 형태를 가르치면, ParseError나 일괄 규칙이 덮던 거부가 다시 열린다(네 번 연속). 리뷰어가 기준 커밋과 작업 트리에 같은 입력을 재생해 "전에는 거부, 지금은 허용"을 보고하게 한다. 비밀 이름은 이어 붙여 만들게 한다. Gotchas 정리(줄이기)는 사용자 제안으로 남김. 커밋 2784b85.
+  - 병합(`/release-hooks`)과 push는 하지 않음(비목표).
