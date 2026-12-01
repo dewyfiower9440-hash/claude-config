@@ -220,7 +220,7 @@ INVENTORY = json.loads(RECORD.read_text(encoding="utf-8")) if RECORD.is_file() e
 permissions = json.loads(SETTINGS.read_text(encoding="utf-8")).get("permissions", {})
 servers = INVENTORY.get("servers", {})
 check(
-    "M6 the record: two servers, their tools, marks that are true, false or absent",
+    "M6 the record: its server, its tools, marks that are true, false or absent",
     (
         sorted(servers),
         {name: len(entry.get("tools", {})) for name, entry in servers.items()},
@@ -231,7 +231,25 @@ check(
             for hints in entry.get("tools", {}).values()
         ),
     ),
-    (["github", "playwright"], {"github": 48, "playwright": 26}, True),
+    (["playwright"], {"playwright": 26}, True),
+)
+# mcp-skills-review (2026-12-01): the GitHub MCP server is no longer registered (1 call
+# since November against 600+ `gh` calls). Its ask rules went with it; the whole server is
+# denied (user decision after the security audit), so a server registered again under that
+# name runs nothing until the deny is lifted and the ask rules come back. The older deny of
+# `delete_repository` stays.
+github_rules = {
+    kind: sorted(
+        r
+        for r in permissions.get(kind, [])
+        if isinstance(r, str) and r.startswith("mcp__github")
+    )
+    for kind in ("allow", "ask", "deny")
+}
+check(
+    "M9 settings.json: no allow or ask rule for the removed GitHub server, its deny stays",
+    github_rules,
+    {"allow": [], "ask": [], "deny": ["mcp__github", "mcp__github__delete_repository"]},
 )
 check(
     "M7 settings.json: every write tool of the recorded servers is confirmed, no stale rule",

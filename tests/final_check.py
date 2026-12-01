@@ -267,22 +267,20 @@ for a in ("code-reviewer", "test-runner", "researcher", "security-auditor"):
 
 # ------------------------------------------------------------ 4. MCP / GitHub / git
 code, out = run(["claude", "mcp", "list"], timeout=180)
-for srv in ("github", "context7", "playwright"):
+for srv in ("context7", "playwright"):
     line = next((ln for ln in out.splitlines() if ln.startswith(srv + ":")), "")
     rec(
         "PASS" if "Connected" in line else "FAIL",
         f"MCP {srv}",
         "" if line else "not registered",
     )
-code, out = run([sys.executable, "-I", str(SCRATCH / "smoke_gh_mcp.py")], timeout=120)
+# mcp-skills-review (2026-12-01): the GitHub MCP server is not registered (`gh` does that
+# work); smoke_gh_mcp.py stays for the day it is added back.
+gh_line = next((ln for ln in out.splitlines() if ln.startswith("github:")), "")
 rec(
-    "PASS" if "get_me login" in out else "FAIL",
-    "GitHub MCP auth (get_me)",
-    out.splitlines()[-1] if out else "",
-)
-rec(
-    "PASS" if "excluded tools absent: True" in out else "FAIL",
-    "GitHub MCP repo create/fork/delete removed server-side",
+    "PASS" if not gh_line else "WARN",
+    "GitHub MCP not registered (removed 2026-12-01)",
+    gh_line[:80],
 )
 code, out = run(
     [sys.executable, "-I", str(SCRATCH / "smoke_playwright_mcp.py")], timeout=120
@@ -309,13 +307,6 @@ rec(
 )
 perm = json.loads((CLAUDE / "settings.json").read_text(encoding="utf-8"))["permissions"]
 want_ask = {
-    "mcp__github__push_files",
-    "mcp__github__create_or_update_file",
-    "mcp__github__delete_file",
-    "mcp__github__merge_pull_request",
-    "mcp__github__update_pull_request_branch",
-    "mcp__github__create_pull_request",
-    "mcp__github__actions_run_trigger",
     "mcp__playwright__browser_run_code_unsafe",
     "mcp__playwright__browser_file_upload",
 }
@@ -326,8 +317,8 @@ rec(
     ", ".join(missing_ask),
 )
 rec(
-    "PASS" if "mcp__github__delete_repository" in perm["deny"] else "FAIL",
-    "GitHub delete_repository denied",
+    "PASS" if "mcp__github" in perm["deny"] else "FAIL",
+    "GitHub MCP denied as a whole (in case a server named github is added back)",
 )
 for repo in (CLAUDE, Path("C:/dev/tools")):
     code, out = run(["git", "status", "--porcelain"], cwd=repo)

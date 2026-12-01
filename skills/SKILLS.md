@@ -29,6 +29,13 @@ Account-synced skills: `skills/synced/` is written by claude.ai (anthropic-skill
 
 Usage evidence: in transcripts 2026-07-22..2026-11-07 (34 sessions) none of the own skills had been invoked through the Skill tool. In the final-check session of 2026-11-16 (a task that named no tool) `new-project`, `plan`, `implement` and `debug` were invoked unprompted (`docs/plans/archive/2026-11-16-devenv-p4.md`, progress record). In a 5-hour project session of 2026-11-19 (596 tool calls, 87 files written, 3 commits; `C:\dev\work\analysis-2026-11-19-session-2ea67f50.md`) there were 0 skill calls, 0 subagent calls and 2 MCP calls: v1.1 (`docs/plans/2026-11-19-devenv-v1-1.md`) records Skill and MCP calls in the hook state and asks for them at the moment of the act (a commit, a large output, a dependency added, a plan written by hand). `/skill-doctor` shows skills never invoked. Judge additions and pruning from real project use.
 
+## Review against an external "top 10 MCP / skills" list (2026-12-01)
+
+Compared `C:\dev\auto\working\claude_mcp_skills.md` with use since 2026-11-01 (`python -I hooks/usage_report.py calls --since 2026-11-01`, 52 sessions; `docs/plans/2026-12-01-mcp-skills-review.md`).
+- MCP kept: `playwright` (105 calls), `context7` (25). Removed: the GitHub MCP server (1 call; `gh` ran 600+ times for the same work). `C:\dev\tools\github-mcp-server` stays for a re-add. Not added: Chrome DevTools (the desktop app's built-in browser and Playwright cover it; the claude.ai Chrome extension had 0 calls and is set on the account), Serena (the `pyright-lsp` plugin and the LSP tool overlap), DB servers (`tools/db-mcp` is project-scoped already), Supabase, Sentry, search and cloud servers (no such stack; web search is built in).
+- Skills not added, and why: Superpowers / TDD / systematic debugging (`/plan`, `/implement`, `/debug` plus the hooks that enforce them), Handoff (`handoff.py`, SessionStart, `/distill`), Trail of Bits security (`security-auditor`), Vercel React (no React here), Caveman (the reporting rules already cut the prose). Frontend Design and Webapp Testing are candidates for `C:\dev\auto\dashboard` only, project-scoped, if its UI work grows.
+- Never invoked in that period: `/deep-review`, `/predeploy`, `/refactor`, `/watch-job`, `/distill`, `/recall` (the last two since 2026-11-25/27) and the `result-verifier` agent. Look at these first at the next pruning; a skill the rules name for a situation (predeploy before a deploy) may simply not have met its situation yet.
+
 ## Acquisition policy (what Claude does when a skill is missing)
 
 1. **Notice.** A workflow has been done by hand 2+ times, or a task needs a capability no listed skill covers.

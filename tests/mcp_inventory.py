@@ -25,8 +25,11 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 RECORD = HERE / "mcp_tools.json"
 TOOLS_ROOT = Path("C:/dev/tools")
+# The GitHub server (TOOLS_ROOT / "github-mcp-server" / "github-mcp.cmd") is not registered
+# since 2026-12-01 (mcp-skills-review: `gh` does that work) and settings.json denies it as a
+# whole (`mcp__github`). To register it again: lift that deny, add it back here, rebuild the
+# record and restore its ask rules (the deny wins over ask until it is lifted).
 SERVERS = {
-    "github": TOOLS_ROOT / "github-mcp-server" / "github-mcp.cmd",
     "playwright": TOOLS_ROOT / "playwright-mcp" / "playwright-mcp.cmd",
 }
 LIST_TIMEOUT_S = 60
