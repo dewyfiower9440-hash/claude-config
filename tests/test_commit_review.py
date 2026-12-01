@@ -514,6 +514,42 @@ edit(s)
 decision, reason, said = shell(s, "git commit -m 'x'", tool="PowerShell")
 check("C-T15 PowerShell: the same check", decision, "deny")
 
+
+# friction-p1 (2026-12-01, user decision after the security audit): the commit is judged by
+# the session's whole edit record, never by what is staged when the hook looks. The staged
+# set read before the command runs can grow before git commits it (`echo $(git add -A) &&
+# git commit`, `GIT_INDEX_FILE=…`, a background `git add`, a commit split in parts): each
+# of these committed unreviewed risky files in the audit. A commit of a file that needs no
+# review (a measurement) takes the `Review-Skipped:` trailer.
+def stage(*rels: str) -> None:
+    subprocess.run(["git", "reset", "-q"], cwd=PROJ, check=True)
+    if rels:
+        subprocess.run(["git", "add", "--", *rels], cwd=PROJ, check=True)
+
+
+s = start()
+edit(s)  # hooks/x.py: a risky path, in the session's record
+(PROJ / "bench.json").write_text('{"p50": 1}\n', encoding="utf-8")
+stage("bench.json")
+c16 = [
+    shell(s, command)[0]
+    for command in (
+        COMMIT,  # only the JSON staged: still the session's record
+        "echo $(git add -A) && git commit -m x",
+        "GIT_INDEX_FILE=other.idx git commit -m x",
+        "git stage -A && git commit -m x",
+    )
+]
+c16b = shell(s, 'git commit -m x -m "Review-Skipped: a measurement file"')[0]
+check(
+    "C-T19 what is staged does not narrow the check (the audit's bypasses stay refused); "
+    "a commit needing no review passes with the trailer",
+    (c16, c16b),
+    (["deny"] * 4, ""),
+)
+stage()
+(PROJ / "bench.json").unlink()
+
 print(f"\nFAILURES: {fails}")
 for p in (ROOT, PROJ):
     shutil.rmtree(p, ignore_errors=True)

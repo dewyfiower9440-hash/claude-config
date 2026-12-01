@@ -4723,6 +4723,9 @@ REASON_UNKNOWN = (
     "보입니다. 검증 명령을 단독으로(또는 &&로만 이어서) 포그라운드에서 다시 실행하거나, 결과를 확인할 수 "
     "없었다는 사실을 '미완료·리스크'에 적고 종료하세요."
 )
+# The two reasons approvals.check gives for a plan closed as done: when it revokes the
+# approval, and when the approval was already revoked for it (`승인 {state}({reason})`).
+PLAN_DONE_REASONS = ("plan_status:done", "승인 REVOKED(plan_status:done)")
 REASON_APPROVAL_INVALID = (
     "[discipline] 저장된 계획 승인 기록을 신뢰할 수 없어 자동 재승인하지 않았습니다({why}). "
     "이 작업을 계속하려면 계획을 다시 제시해 사용자 승인을 받으세요. 이 사실을 보고에 적으세요."
@@ -5611,9 +5614,15 @@ def on_stop(data: dict[str, Any], state: dict[str, Any]) -> None:
         if refused:
             # A revoked/invalid approval (or an untrusted store) covers nothing this turn did.
             state["approval"] = None
-            state["approval_warning"] = state.get("approval_warning") or state.get(
-                "v2_block"
-            )
+            if state.get("v2_block") not in PLAN_DONE_REASONS:
+                state["approval_warning"] = state.get("approval_warning") or state.get(
+                    "v2_block"
+                )
+            # friction-p1: a plan closed as done is the ordinary end of its task
+            # (v2_write_check already covered its in-scope edits and forgot the record);
+            # it is no warning at the Stop. 47 of 61 "untrusted approval" Stop blocks in
+            # the transcripts were this. Exact reasons only (approvals.check), so no other
+            # text that happens to contain them can clear a warning.
     track_repo(state, str(data.get("cwd") or os.getcwd()))
     refresh_content(state)
     if worktree.budget_exhausted:

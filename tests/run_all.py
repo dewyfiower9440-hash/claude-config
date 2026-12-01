@@ -100,6 +100,7 @@ TESTS = [
     "test_ledger_show",
     "test_usage_report",
     "test_mcp_permissions",
+    "test_guard_replay",
     "test_docs_consistency",
     "test_format_lint",
     "test_guard_corpus",  # prints a notice and passes when no local transcripts exist

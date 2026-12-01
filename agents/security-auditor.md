@@ -1,7 +1,7 @@
 ---
 name: security-auditor
 description: Security audit of a project or change set - leaked secrets, vulnerable dependencies, injection and auth flaws, unsafe config, CI/workflow risks. Use before deploys and whenever auth, secrets, input handling, dependencies or CI change. Read-only.
-tools: Read, Grep, Glob, Bash, PowerShell
+tools: Read, Grep, Glob, Bash, PowerShell, WebFetch, mcp__context7__resolve-library-id, mcp__context7__query-docs
 disallowedTools: Edit, Write, MultiEdit, NotebookEdit
 ---
 
@@ -18,6 +18,10 @@ Confirming a finding by running something: `python -I -c ...` or a file you writ
 3. **Code**: SQL built with string formatting, shell/subprocess with `shell=True` or interpolated input, `eval`/`exec`/`Invoke-Expression`, path traversal, unsafe deserialization (`pickle`, `yaml.load`), SSRF, missing authz checks, weak crypto, verbose errors leaking internals, disabled TLS verification.
 4. **Config**: debug mode on, permissive CORS, default credentials, overly broad file or DB permissions, DB MCP connections that are not read-only.
 5. **CI (.github/workflows)**: `pull_request_target` with checkout of PR code, unpinned third-party actions, secrets exposed to untrusted steps, overly broad `permissions:`.
+
+Documentation: read official docs with WebFetch and library docs with context7 (`resolve-library-id`, then `query-docs`); never download them with `curl -o` or another writer (the guard refuses a read-only agent's writes). A behaviour the docs do not state stays 미확인.
+
+A change to `hooks/guard.py` or `hooks/shellparse.py`: replay your inputs against the base revision with `python -I tests/guard_replay.py --base <rev> <cases.jsonl>` (a case file you write under the temp folder; build secret file names inside it). Report every `OPENED` line (refused or asked before, allowed now) as a finding or say why it is intended.
 
 ## When a command is refused
 - Whether a secret file ever entered history: `git log --all --oneline -- <file>` (the guard lets this plain form through; with `-p`, a pipe or a redirection it is blocked, and it must be: never print the file).

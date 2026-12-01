@@ -742,6 +742,61 @@ check(
     ),
 )
 
+# friction-p1 (2026-12-01): closing the plan as done is the ordinary end of a task; the Stop
+# of that turn must not report the approval record as untrustworthy (47 of 61 such Stop
+# blocks in the transcripts were this). Any other loss still says so.
+UNTRUSTED = "승인 기록을 신뢰할 수 없어"
+PLAN_FILE.write_bytes(PLAN.encode("utf-8"))
+s, p = session(None, approve=True)
+(REPO / "src" / "closing.py").write_text("x = 1\n", encoding="utf-8")
+edited(s, p, None, REPO / "src" / "closing.py")
+PLAN_FILE.write_bytes(
+    PLAN.replace("status: in-progress", "status: done").encode("utf-8")
+)
+edited(s, p, None, PLAN_FILE)
+z40 = str((call("stop", s, None, prompt_id=p) or {}).get("reason"))
+check(
+    "Z-T40 the Stop after the plan was closed as done does not call the approval untrusted",
+    UNTRUSTED in z40,
+    False,
+)
+_closed_plan = PLAN.replace("status: in-progress", "status: done")
+check(
+    "Z-T40b the two reasons the hook treats as a closed plan are what approvals.check gives "
+    "for one: when it revokes, and for the record already revoked for it",
+    (
+        ap.check(
+            {
+                "state": ap.ACTIVE,
+                "git_root": "r",
+                "task_id": "authzt",
+                "expires_at": 9e9,
+            },
+            root="r",
+            plan_text=_closed_plan,
+            now=0,
+        ).reason,
+        ap.check(
+            {"state": ap.REVOKED, "state_reason": "plan_status:done"},
+            root="r",
+            plan_text=_closed_plan,
+            now=0,
+        ).reason,
+    ),
+    tuple(d.PLAN_DONE_REASONS),
+)
+PLAN_FILE.write_bytes(PLAN.encode("utf-8"))
+s, p = session(None, approve=True)
+edited(s, p, None, REPO / "src" / "closing.py")
+PLAN_FILE.write_bytes(PLAN.replace("1. a", "1. a, and more").encode("utf-8"))
+z41 = str((call("stop", s, None, prompt_id=p) or {}).get("reason"))
+check(
+    "Z-T41 ... a plan changed after its approval still blocks the Stop and says why",
+    ("plan_changed" in z41, z41 != "None"),
+    (True, True),
+)
+PLAN_FILE.write_bytes(PLAN.encode("utf-8"))
+
 for _p in (HOME, WITNESS, REPO):
     shutil.rmtree(_p, ignore_errors=True)
 print("FAILURES:", fails)
