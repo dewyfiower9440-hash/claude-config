@@ -558,14 +558,60 @@ def weakening_findings(path: str, old: str, new: str) -> list[str]:
     return found
 
 
+TEST_DIRS = {"tests", "test", "__tests__", "spec"}
+TEST_SUFFIXES = {
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".ps1", ".go", ".rs", ".rb",
+    ".java", ".cs",
+}  # fmt: skip
+# deleted_test_files reads a test file name with TEST_NAME, defined once below with the
+# test-gap check (`test_a.py`, `a_test.py`, `a.spec.ts`, `FooTests.cs`; not `latest.py`).
+MOVE_CMD = re.compile(
+    r"(?:^|[\s;&|(])(mv|move|Move-Item|mi|ren|rename|Rename-Item|rni|git\s+mv)\s",
+    re.IGNORECASE,
+)
+
+
 def deleted_test_files(cmd: str) -> list[str]:
-    if not DELETE_CMD.search(cmd):
-        return []
-    return [
-        t
-        for t in re.split(r"[\s'\"]+", cmd)
-        if t and TEST_PATH.search(t) and "." in Path(t).name
-    ]
+    """Test files a shell command deletes or takes out of the runners' sight: removed
+    (`rm tests/test_a.py`), a test folder removed whole (`rm -r tests/`), or renamed away
+    from a test name or extension (`mv tests/test_a.py tests/test_a.py.bak`,
+    `git mv tests/test_a.py tests/a_old.py`; ext-adopt A4, 2026-12-03)."""
+    found: list[str] = []
+    if DELETE_CMD.search(cmd):
+        found += [
+            t
+            for t in re.split(r"[\s'\"]+", cmd)
+            if t and TEST_PATH.search(t) and "." in Path(t).name
+        ]
+        # a test folder removed whole: only a word of the deleting statement itself
+        # (a `for d in src tests` elsewhere on the line is not it)
+        for segment in re.split(r"\s*(?:;|&&|\|\||\||\n)\s*", cmd):
+            if not DELETE_CMD.match(segment.strip()) and not re.match(
+                r"git\s+rm\b", segment.strip(), re.IGNORECASE
+            ):
+                continue
+            found += [
+                t
+                for t in re.split(r"[\s'\"]+", segment)[1:]
+                if t.rstrip("/\\").replace("\\", "/").split("/")[-1].lower()
+                in TEST_DIRS
+            ]
+    for m in MOVE_CMD.finditer(cmd):
+        segment = re.split(r"\s*(?:;|&&|\|\||\||\n)\s*", cmd[m.end() :], maxsplit=1)[0]
+        operands = [
+            t for t in re.split(r"[\s'\"]+", segment) if t and not t.startswith("-")
+        ]
+        if len(operands) < 2:
+            continue
+        src, dst = Path(operands[0]), Path(operands[-1])
+        # a runnable test (`test_a.py`), not a scratch copy of one (`test_a.py.new`)
+        if not TEST_NAME.search(src.name) or src.suffix.lower() not in TEST_SUFFIXES:
+            continue
+        if dst.suffix == "" or operands[-1].endswith(("/", "\\")):
+            continue  # into a folder: the name is kept
+        if not TEST_NAME.search(dst.name) or dst.suffix.lower() != src.suffix.lower():
+            found.append(operands[0])
+    return found
 
 
 def emit_pre(decision: str, reason: str) -> None:

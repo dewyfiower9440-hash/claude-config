@@ -151,6 +151,27 @@ check(
     decision(call("pre", s, tool_name="Bash", tool_input={"command": "rm -rf dist"})),
     None,
 )
+# ext-adopt A4 (2026-12-03): a test renamed out of the runner's sight, or a test folder
+# removed whole, is a deletion too (karanb192/claude-code-hooks protect-tests caught them)
+for label, command, want in (
+    ("mv a test to .bak -> ask", "mv tests/test_a.py tests/test_a.py.bak", "ask"),
+    ("git mv a test out of its pattern -> ask", "git mv tests/test_a.py tests/a_old.py", "ask"),
+    ("Move-Item a test to .disabled -> ask", "Move-Item tests/test_a.py tests/test_a.py.disabled", "ask"),
+    ("rm -r tests/ -> ask", "rm -r tests/", "ask"),
+    ("git rm -r tests -> ask", "git rm -r tests", "ask"),
+    ("Remove-Item -Recurse tests -> ask", "Remove-Item -Recurse tests", "ask"),
+    ("mv a test within the tests -> allowed", "mv tests/a/test_x.py tests/b/test_x.py", None),
+    ("mv source -> allowed", "mv src/a.py src/b.py", None),
+    ("rm a build file -> allowed", "rm build/x.txt", None),
+    # review round 1: a name that only contains "test" is not a test
+    ("mv src/latest.py -> allowed", "mv src/latest.py src/newest.py", None),
+    ("mv contest.ts -> allowed", "mv src/contest.ts src/match.ts", None),
+):  # fmt: skip
+    check(
+        label,
+        decision(call("pre", s, tool_name="Bash", tool_input={"command": command})),
+        want,
+    )
 
 # ---- large change
 s = uuid.uuid4().hex
