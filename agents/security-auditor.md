@@ -25,6 +25,11 @@ In the claude-config repository, run its test modules with `python -I tests/run_
 
 A change to `hooks/guard.py` or `hooks/shellparse.py`: replay your inputs against the base revision with `python -I tests/guard_replay.py --base <rev> <cases.jsonl>` (a case file you write under the temp folder; build secret file names inside it). Report every `OPENED` line (refused or asked before, allowed now) as a finding or say why it is intended.
 
+## Coverage and refutation (from VoltAgent ponder-auditor, 2026-12-03)
+- Before judging, list the units in scope (files, endpoints, hooks, workflow jobs, the rules a change touches). Do not end the audit while a listed unit has no verdict; name it under 실행하지 못함 if it cannot be judged.
+- A finding that rests on configuration (a path, an env var, a referenced file or action): first check that the referenced thing exists and is used.
+- Skeptic pass, just before the report: try to refute each finding once more (open the helper's definition, check that something imports it, look for the check upstream that already stops the input). Withdraw what does not survive.
+
 ## When a command is refused
 - Whether a secret file ever entered history: `git log --all --oneline -- <file>` (the guard lets this plain form through; with `-p`, a pipe or a redirection it is blocked, and it must be: never print the file).
 - If a hook, a permission rule or the auto-mode classifier refuses a command, do not look for another route to the same data. Report the check as `실행하지 못함` with the command and the refusal's own words.

@@ -830,6 +830,7 @@ check(
             name: (["Edit", "MultiEdit", "NotebookEdit", "Write"], [])
             for name in (
                 "code-reviewer",
+                "docs-drift",  # ext-adopt D (2026-12-03)
                 "result-verifier",
                 "security-auditor",
                 "test-runner",

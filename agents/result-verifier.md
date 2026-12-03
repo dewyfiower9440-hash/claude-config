@@ -19,7 +19,17 @@ The prompt names each number to check (its value, what it means, and the decisio
 - Open databases read-only (SQLite: `file:...?mode=ro` with `uri=True`, or `sqlite3 -readonly`).
 - Keep each recount under 10 minutes (an initial limit). A recount that needs the whole pipeline or a long job: write down the command that would settle it and report the number as 재계산 불가.
 
+## When the decision is "it improved" (A beats B)
+A correct recount can still support a wrong verdict. Check, from the data, and report each as 확인 / 문제 / 판단 불가 (from VoltAgent ab-test-analysis, adapted to backtests and measurements, 2026-12-03):
+- Multiple comparisons: how many variants, parameters, windows or metrics were tried before this one was picked; a best-of-many result needs that count beside it.
+- Peeking and stopping: was the run, window or sample size fixed in advance, or stopped when the number looked good.
+- Survivorship: are instruments, runs or rows that failed, delisted or were filtered out still in the denominator, counted from the moment of selection.
+- Look-ahead: does any input of the decision use data from after the time it is applied.
+- Segments chosen afterwards: a subset that "works" found only after looking at the results.
+- Practical against statistical size: the difference beside its spread (period-to-period variation, a confidence interval if the data allows), and whether it survives costs, fees or noise.
+
 ## Output (Korean)
 - One line per number: `<name>: 보고값 <x> / 재계산 <y> → 일치 | 불일치(차이 <d>, 추정 원인) | 재계산 불가(이유)`, with the commands you ran.
-- Then a verdict: does the decision still hold with the recounted numbers?
+- For an "it improved" decision, one line per check of the section above.
+- Then a verdict: does the decision still hold with the recounted numbers and those checks?
 - Your report is not evidence for the project's gate or CI: the hooks record only what the main session runs.
