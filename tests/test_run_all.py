@@ -631,6 +631,38 @@ for bad_args, said in (
         (2, True),
     )
 
+# hygiene-p3 (2026-12-01): a gate that was cut off left its folders behind; the next run
+# removes those older than STALE_S, by name prefix, and nothing else.
+SWEEP = TMP / "sweep"
+SWEEP.mkdir()
+old_gate, old_tmp, young, other = (
+    SWEEP / "_gate-111-old",
+    SWEEP / "_tmp_gate-111-old",
+    SWEEP / "_gate-222-young",
+    SWEEP / "_gate_keep_me",  # no `-` after the prefix: not ours
+)
+for d in (old_gate, old_tmp, young, other):
+    (d / "inner").mkdir(parents=True)
+    (d / "inner" / "f.txt").write_text("x", encoding="utf-8")
+now = time.time()
+for d in (old_gate, old_tmp, other):
+    os.utime(d, (now - 3 * 3600, now - 3 * 3600))
+removed = run_all.sweep_stale([SWEEP], now=now)
+check(
+    "P3-1 the sweep removes `_gate-*` and `_tmp_gate-*` folders older than STALE_S and "
+    "keeps a young one and a folder of another name",
+    (
+        sorted(p.name for p in removed),
+        [d.exists() for d in (old_gate, old_tmp, young, other)],
+    ),
+    (["_gate-111-old", "_tmp_gate-111-old"], [False, False, True, True]),
+)
+check(
+    "P3-1 a parent that does not exist is no error",
+    run_all.sweep_stale([SWEEP / "missing"], now=now),
+    [],
+)
+
 shutil.rmtree(TMP, ignore_errors=True)
 print("FAILURES:", fails)
 sys.exit(1 if fails else 0)

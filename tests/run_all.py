@@ -258,6 +258,36 @@ def _retry_writable(func: Callable[[str], object], path: str, _exc: object) -> N
         return
 
 
+STALE_S = 2 * 3600  # a run takes 5-7 minutes; its module limits are well under this
+STALE_PREFIXES = ("_gate-", "_tmp_gate-")
+
+
+def sweep_stale(parents: list[Path], now: float | None = None) -> list[Path]:
+    """Remove the folders a gate that was cut off left behind: `_gate-*` and `_tmp_gate-*`
+    directly under `parents`, untouched for STALE_S. Another run's folders are younger, so
+    they stay (hygiene-p3; a pid check is not used: os.kill(pid, 0) ends a process on
+    Windows). Returns what was removed."""
+    now = time.time() if now is None else now
+    removed: list[Path] = []
+    for parent in parents:
+        try:
+            entries = list(parent.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.name.startswith(STALE_PREFIXES) or not entry.is_dir():
+                continue
+            try:
+                if now - entry.stat().st_mtime < STALE_S:
+                    continue
+            except OSError:
+                continue
+            shutil.rmtree(entry, onexc=_retry_writable)
+            if not entry.exists():
+                removed.append(entry)
+    return removed
+
+
 def hook_interpreter(settings_text: str) -> str | None:
     """The interpreter the live hooks run on: the first word of the first PreToolUse hook
     command in settings.json, when that file exists here. None otherwise (CI, where the
@@ -303,6 +333,9 @@ def run_tests(names: list[str], workers: int, tests_dir: Path = ROOT / "tests") 
     The modules share a temp folder made for this run and removed after it: the hooks they
     start keep one state file per session under the temp folder, and a gate run starts
     thousands of sessions (they used to pile up in the real one, tens of thousands)."""
+    stale = sweep_stale([WORK_PARENT, ROOT / "tests"])
+    if stale:
+        print(f"removed {len(stale)} folder(s) a cut-off run left behind")
     rank = {n: i for i, n in enumerate(SLOW_FIRST)}
     order = sorted(names, key=lambda n: rank.get(n, len(SLOW_FIRST)))
     temp = tempfile.mkdtemp(prefix="claude-gate-")
