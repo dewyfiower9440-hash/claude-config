@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""
+Start one or more servers, wait for them to be ready, run a command, then clean up.
+
+Usage:
+    # Single server
+    python scripts/with_server.py --server "pnpm dev" --port 5173 -- python automation.py
+    python scripts/with_server.py --server "uv run python app.py" --port 8000 -- python test.py
+
+    # Multiple servers
+    python scripts/with_server.py \
+      --server "cd backend && uv run python server.py" --port 3000 \
+      --server "cd frontend && pnpm dev" --port 5173 \
+      -- python test.py
+
+Each server's output goes to a log file in the temp folder (printed at start): a pipe that
+nobody reads fills up and stops a chatty dev server.
+"""
+
+import argparse
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def is_server_ready(port, timeout=30):
+    """Wait for server to be ready by polling the port."""
+    start_time = time.time()
+    while time.time() - start_time < timeout:
+        try:
+            with socket.create_connection(("localhost", port), timeout=1):
+                return True
+        except OSError:
+            time.sleep(0.5)
+    return False
+
+
+def stop(process):
+    """Stop a server and the processes it started. On Windows, terminating the shell that
+    `shell=True` started leaves its children (the dev server itself) running, so the whole
+    process tree is ended with taskkill."""
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        # by its full path: a bare name is looked up in the current folder first, the
+        # project under test
+        taskkill = os.path.join(
+            os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe"
+        )
+        try:
+            subprocess.run(
+                [taskkill, "/T", "/F", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=30,
+            )
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            print(f"Server process {process.pid} did not end; stop it by hand")
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run command with one or more servers")
+    parser.add_argument(
+        "--server",
+        action="append",
+        dest="servers",
+        required=True,
+        help="Server command (can be repeated)",
+    )
+    parser.add_argument(
+        "--port",
+        action="append",
+        dest="ports",
+        type=int,
+        required=True,
+        help="Port for each server (must match --server count)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=30,
+        help="Timeout in seconds per server (default: 30)",
+    )
+    parser.add_argument(
+        "command", nargs=argparse.REMAINDER, help="Command to run after server(s) ready"
+    )
+
+    args = parser.parse_args()
+
+    # Remove the '--' separator if present
+    if args.command and args.command[0] == "--":
+        args.command = args.command[1:]
+
+    if not args.command:
+        print("Error: No command specified to run")
+        sys.exit(1)
+
+    # Parse server configurations
+    if len(args.servers) != len(args.ports):
+        print("Error: Number of --server and --port arguments must match")
+        sys.exit(1)
+
+    servers = [
+        {"cmd": cmd, "port": port}
+        for cmd, port in zip(args.servers, args.ports, strict=True)
+    ]
+
+    server_processes = []
+    log_fds = []
+
+    try:
+        # Start all servers
+        for i, server in enumerate(servers):
+            print(f"Starting server {i + 1}/{len(servers)}: {server['cmd']}")
+            fd, log_path = tempfile.mkstemp(
+                prefix=f"with_server_{server['port']}_", suffix=".log"
+            )
+            log_fds.append(fd)
+            print(f"Server output: {log_path}")
+
+            # shell=True supports commands with cd and &&. The command is the caller's
+            # own --server argument, never text from a web page or a file.
+            process = subprocess.Popen(
+                server["cmd"],
+                shell=True,
+                stdout=fd,
+                stderr=subprocess.STDOUT,
+            )
+            server_processes.append(process)
+
+            # Wait for this server to be ready
+            print(f"Waiting for server on port {server['port']}...")
+            if not is_server_ready(server["port"], timeout=args.timeout):
+                raise RuntimeError(
+                    f"Server failed to start on port {server['port']} within "
+                    f"{args.timeout}s (see {log_path})"
+                )
+
+            print(f"Server ready on port {server['port']}")
+
+        print(f"\nAll {len(servers)} server(s) ready")
+
+        # Run the command
+        print(f"Running: {' '.join(args.command)}\n")
+        result = subprocess.run(args.command, check=False)
+        sys.exit(result.returncode)
+
+    finally:
+        # Clean up all servers
+        print(f"\nStopping {len(server_processes)} server(s)...")
+        for i, process in enumerate(server_processes):
+            stop(process)
+            print(f"Server {i + 1} stopped")
+        for fd in log_fds:
+            os.close(fd)
+        print("All servers stopped")
+
+
+if __name__ == "__main__":
+    main()
