@@ -511,6 +511,8 @@ def git_names_only(
     through name filters (`downstream`, as _downstream gives it; see name_filter_ok). A
     piped `--format`/`--pretty` is not a list of names: its text is the caller's."""
     words = getattr(cmd, "words", None) or []
+    if not words or words[0].lower() not in ("git", "git.exe"):
+        return False  # `./git`, `/tmp/git.cmd`: a program of the same name (audit G1)
     piped = getattr(cmd, "op_after", None) in ("|", "|&")
     if piped and (
         not downstream
@@ -1798,6 +1800,909 @@ def check_outer_pipelines(commands: Sequence[SimpleCommand]) -> None:
         i = k + 1
 
 
+# ---------------------------------------------------------------- hygiene-p3 (2026-12-01)
+def _long_prefix(arg: str, name: str, least: int) -> bool:
+    """Whether `arg` (its part before `=`) is `name` or an abbreviation of it at least
+    `least` characters long, the way git's parse-options and GNU getopt_long read them."""
+    head = arg.split("=", 1)[0]
+    return len(head) >= least and name.startswith(head)
+
+
+# Options of the wrappers a command can stand behind that take the next word as a value
+# (when nothing follows them in the same word).
+WRAPPER_VALUED = {
+    "env": "uC", "timeout": "sk", "exec": "a", "sudo": "ugChpUrtD", "nice": "n",
+    "stdbuf": "ioe", "time": "fo", "command": "", "nohup": "", "builtin": "",
+    "ionice": "cnpPu", "taskset": "", "chrt": "TPD", "doas": "uC", "winpty": "",
+    "chronic": "", "setsid": "",
+}  # fmt: skip
+# Words a wrapper takes before the program: `timeout 5`, `taskset 1`, `chrt 0`.
+WRAPPER_POSITIONALS = {"timeout": 1, "taskset": 1, "chrt": 1}
+# Long options of the wrappers, without and with a value in the next word; any other
+# long option without `=` is not read (after_wrappers gives None).
+WRAPPER_LONG = {
+    "env": ({"--ignore-environment", "--null", "--debug"}, {"--unset", "--chdir"}),
+    "timeout": (
+        {"--foreground", "--preserve-status", "--verbose"},
+        {"--signal", "--kill-after"},
+    ),
+    "nice": (set(), {"--adjustment"}),
+    "stdbuf": (set(), {"--input", "--output", "--error"}),
+    "sudo": ({"--non-interactive", "--preserve-env"}, {"--user", "--group"}),
+}
+KEYWORD_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "(", "!"}
+
+
+def after_wrappers(words: list[str]) -> list[str] | None:
+    """The words from the real program on: `VAR=x`, keywords and the wrappers of
+    WRAPPER_VALUED are looked through with their option values (`env -u A python`,
+    `timeout -s KILL 5 xargs rm`). None when a wrapper's options cannot be read (a long
+    option without `=`): the caller does not know what runs."""
+    k = 0
+    while k < len(words):
+        w = words[k]
+        name = _basename(w)
+        if re.fullmatch(r"[A-Za-z_]\w*=.*", w) or w in KEYWORD_WORDS:
+            k += 1
+            continue
+        if name not in WRAPPER_VALUED:
+            return words[k:]
+        valued = WRAPPER_VALUED[name]
+        flags, takes = WRAPPER_LONG.get(name, (set(), set()))
+        k += 1
+        while (
+            k < len(words)
+            and words[k].startswith(("-", "+"))
+            and (words[k] != "-" or name == "env")  # `env -` is `env -i`
+        ):
+            a = words[k]
+            if a == "--":
+                k += 1
+                break
+            if a.startswith("--"):
+                if name == "env" and a.startswith("--s"):
+                    return None  # `env --split-string=…` runs its value
+                if "=" not in a:
+                    if any(_long_prefix(a, f, 4) for f in takes):
+                        k += 1  # the value is the next word
+                    elif not any(_long_prefix(a, f, 4) for f in flags):
+                        return None
+                k += 1
+                continue
+            for j, ch in enumerate(a[1:]):
+                if name == "env" and ch == "S":
+                    return None  # `env -S 'xargs rm'`: the value is the command
+                if ch in valued:
+                    if j + 2 == len(a):
+                        k += 1  # the value is the next word
+                    break
+            k += 1
+        k += WRAPPER_POSITIONALS.get(name, 0)  # the duration, the mask, the priority
+        if name == "env":
+            while k < len(words) and re.fullmatch(r"[A-Za-z_]\w*=.*", words[k]):
+                k += 1
+    return []
+
+
+def lists_ignored_files(args: list[str], before: list[str] | None = None) -> bool:
+    """Whether a git command can print the ignored files (where secret files live):
+    `ls-files -i`/`--ignored`, `ls-files -o` unless `--exclude-standard` is its only
+    exclude rule, `status --ignored`, `clean -x`/`-X` (a dry run names them),
+    `check-ignore`, or a sub-command an alias may hide (`-c alias.*`, `--config-env`,
+    `GIT_CONFIG_*` before git; review and audit, 2026-12-01 and 2026-12-02)."""
+    sub = git_subcommand(args)
+    head = args[: len(args) - len(sub)]
+    if any("alias." in a.lower() for a in head) or any(
+        w.upper().startswith("GIT_CONFIG") for w in before or []
+    ):
+        return True
+    if not sub:
+        return False
+    opts = sub[1 : sub.index("--")] if "--" in sub else sub[1:]
+    longs = [a for a in opts if a.startswith("--")]
+    shorts = [a[1:] for a in opts if a.startswith("-") and not a.startswith("--")]
+    if sub[0] == "ls-files":
+        letters = "".join(shorts)
+        ignored = "i" in letters or any(_long_prefix(a, "--ignored", 4) for a in longs)
+        others = "o" in letters or any(_long_prefix(a, "--others", 4) for a in longs)
+        standard = False
+        other_rules = bool(set(letters) & set("xX"))
+        for a in longs:
+            if _long_prefix(a, "--exclude-standard", 11):
+                standard = True
+            elif _long_prefix(a, "--no-exclude-standard", 6):
+                standard = False
+            elif a.startswith("--exc"):
+                other_rules = True  # --exclude, --exclude-from, --exclude-per-directory
+        return ignored or (others and not (standard and not other_rules))
+    if sub[0] == "status":  # `--ignored=no` lists none (step 6, 2026-12-03)
+        return any(
+            _long_prefix(a, "--ignored", 5) and a.partition("=")[2] != "no"
+            for a in longs
+        )
+    if sub[0] == "clean":  # `-x`/`-X`, or an exclude rule such as `-e '!*'`
+        return any(set(s) & set("xXe") for s in shorts) or any(
+            a.startswith("--exc") for a in longs
+        )
+    if sub[0] == "add":  # `git add -nf .` names the ignored files it would add
+        letters = "".join(shorts)
+        dry = "n" in letters or any(_long_prefix(a, "--dry-run", 4) for a in longs)
+        force = "f" in letters or any(_long_prefix(a, "--force", 4) for a in longs)
+        return dry and force
+    return sub[0] == "check-ignore"
+
+
+# git sub-commands that can print the ignored files, given the right options
+IGNORED_LISTERS = {"ls-files", "status", "clean", "check-ignore", "add"}
+# A line that redefines what a program name runs: a function, an alias, PATH (step 6,
+# 2026-12-03). On such a line a name filter may not be the filter it looks like.
+REDEFINES = re.compile(
+    r"(?:^|[;&|\n{(]\s*)(?:function\s|alias\s|unalias\s|set-alias\s|new-alias\s|sal\s"
+    r"|nal\s|export\s+PATH\b|PATH=|\$env:PATH\b|hash\s+-p|enable\s"
+    r"|(?:set|new)-item\s+(?:-path\s+)?['\"]?(?:function|alias):"
+    r"|[\w.-]+\s*\(\s*\)\s*\{)",
+    re.IGNORECASE,
+)
+
+
+def _without_assignment(words: list[str]) -> list[str]:
+    """A PowerShell assignment's command: `$f = git …` -> `git …`; `$env:X='y'` alone ->
+    nothing (it runs no program)."""
+    if len(words) >= 2 and re.fullmatch(r"\$[\w:]+", words[0]) and words[1] == "=":
+        return words[2:]
+    if words and re.fullmatch(r"\$[\w:]+=.*", words[0]):
+        return words[1:]
+    return words
+
+
+def _git_in(words: list[str]) -> int | None:
+    """Where git stands in a command's words: first, or behind `VAR=x` prefixes, wrappers
+    with their option values (`timeout 5 git`, `nice -n 5 git`, `env -u X git`) or a
+    PowerShell assignment (`$f = git …`); None when the command is not git's."""
+    lead = after_wrappers(_without_assignment(words))
+    if lead and _basename(lead[0]) == "git":
+        return len(words) - len(lead)
+    if lead is not None and not (lead and _basename(lead[0]) in COMMAND_RUNNERS):
+        return None  # another program (`echo git ls-files`) is not git's
+    # behind a wrapper not read here or a command runner (`strace git`): judge from the
+    # first git word (rounds 4 and 5, 2026-12-03)
+    return next((k for k, w in enumerate(words) if _basename(w) == "git"), None)
+
+
+def check_ignored_listing(
+    cmd: SimpleCommand,
+    whole_line: bool,
+    downstream: list[tuple[str, list[str]]] | None,
+    line: str = "",
+) -> None:
+    """G4: `git ls-files -oi --exclude-standard | xargs cat` prints every ignored file, the
+    place secrets live, without naming one. The ignored list may be printed, or piped into
+    name filters as the whole line; substituted, assigned, piped into anything else, or
+    redirected on a line that goes on, it is refused."""
+    at = _git_in(cmd.words)
+    if at is None:
+        return
+    # git's own words: redirect operators and their targets (`> $S/st.txt`, `2 >& 1`,
+    # `>file`) are the shell's, not git's (step 6, 2026-12-03)
+    args: list[str] = []
+    skip = False
+    for w in cmd.words[at + 1 :]:
+        if skip:
+            skip = False
+            continue
+        if w in REDIRECTS or re.fullmatch(r"\d*[<>]+&?", w) or re.match(r"\d*[<>]", w):
+            if args and args[-1].isdigit():
+                args.pop()  # the `2` of a split `2>`
+            # `>file`, `2>file` carry their target; a bare operator takes the next word
+            skip = bool(re.fullmatch(r"\d*[<>]+&?|[<>|&]+", w)) or w in REDIRECTS
+            continue
+        args.append(w)
+    piped = cmd.op_after in ("|", "|&")
+    filtered = bool(downstream) and all(
+        name_filter_ok(p, a) for p, a in downstream or []
+    )
+    # stdout (`>`, `1>`, `&>`, PowerShell `*>`), not `2>`: the parser splits `2>` into
+    # `2` and `>` (round 5, 2026-12-03), so a `>` after a `2` that the raw line writes
+    # as `2>` is stderr's
+    words = cmd.words
+    redirected = any(
+        re.match(r"[1&*]?>", w)
+        and not (k > 0 and words[k - 1] == "2" and w.startswith(">") and "2>" in line)
+        for k, w in enumerate(words)
+    )
+    assigned = "=" in cmd.words[:at] or any(w.startswith("$") for w in cmd.words[:at])
+    passed_on = (
+        getattr(cmd, "nested", False)
+        or assigned
+        or (piped and not filtered)
+        or (redirected and not whole_line)
+    )
+    if not passed_on:
+        return
+    sub = git_subcommand(args)
+    # a word the guard cannot read (`$o`, `$(…)`, `{a,b}`) may be the option or the
+    # sub-command that lists the ignored files (round 3, 2026-12-03)
+    hidden = re.compile(r"[$`{]|^@\w")  # `@a` is PowerShell splatting
+    unreadable = bool(sub) and (
+        bool(hidden.search(sub[0]))
+        or (sub[0] in IGNORED_LISTERS and any(hidden.search(w) for w in sub[1:]))
+    )
+    if unreadable or lists_ignored_files(args, cmd.words[:at]):
+        block(
+            "git lists the ignored files (where secret files live) into another program; "
+            "list them on a line of their own, piped only into name filters "
+            "(`git status --ignored --porcelain | grep x` as the whole command)"
+        )
+
+
+# What a read-only subagent's xargs may run: programs that only read and print.
+XARGS_READERS = {
+    "grep", "egrep", "fgrep", "cat", "head", "tail", "wc", "ls", "stat", "file", "echo",
+    "printf",
+}  # fmt: skip
+XARGS_VALUED = set("adEILnPs")  # the value is the rest of the word or the next word
+XARGS_OPTIONAL = set("eil")  # an optional value, only ever the rest of the word
+XARGS_LONG_VALUED = (
+    "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
+    "--process-slot-var",
+)  # fmt: skip
+# Programs that run other commands and that after_wrappers does not look through.
+COMMAND_RUNNERS = {
+    "unbuffer", "parallel", "flock", "watch", "strace", "ltrace", "script", "coproc",
+}  # fmt: skip
+
+
+def xargs_program(words: list[str]) -> str:
+    """What `words` (an xargs and its arguments) run: `""` for xargs' default echo. xargs
+    options with values are skipped (`xargs -I cat rm` runs rm)."""
+    k = 1
+    while k < len(words):
+        a = words[k]
+        if a == "--":
+            k += 1
+            break
+        if a.startswith("--"):
+            if "=" not in a and any(_long_prefix(a, n, 4) for n in XARGS_LONG_VALUED):
+                k += 1
+            k += 1
+            continue
+        if a.startswith("-") and len(a) > 1:
+            for j, ch in enumerate(a[1:]):
+                if ch in XARGS_VALUED:
+                    if j + 2 == len(a):
+                        k += 1  # the value is the next word
+                    break
+                if ch in XARGS_OPTIONAL:
+                    break
+            k += 1
+            continue
+        break
+    return _basename(words[k]) if k < len(words) else ""
+
+
+# Programs that always take their program text from a pipe that feeds them.
+STDIN_CODE_RUNNERS = (
+    SCRIPT_RUNNERS
+    | PS_HOSTS
+    | {"source", ".", "eval", "busybox", "wsl", "cmd", "ksh", "mksh", "ash", "fish"}
+    | {"csh", "tcsh", "php", "pypy", "pypy3", "deno", "bun", "lua"}
+)
+AWKS = {"awk", "gawk", "mawk", "nawk"}  # the program is an argument; `-f -` reads stdin
+STDIN_NAMES = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+
+
+def _slashes(text: str) -> str:
+    """`/dev//stdin`, `/dev/./stdin` -> `/dev/stdin` (the kernel reads them alike)."""
+    return re.sub(r"/(?:\.?/)+", "/", text.replace("\\", "/"))
+
+
+def is_stdin_name(word: str) -> bool:
+    return _slashes(word.strip("'\"")) in STDIN_NAMES
+
+
+# The data-only forms, per interpreter family: option letters that take no value (a
+# cluster of them), then the letters whose word or cluster end says "the code follows".
+NO_VALUE_LETTERS = {
+    "python": "IuBEsSOqbdvR", "node": "", "ruby": "nlpaw", "perl": "nlpaw",
+    "shell": "eux",
+}  # fmt: skip
+CODE_LETTERS = {"python": "cm", "node": "ep", "ruby": "e", "perl": "eE", "shell": "c"}
+
+
+def _interpreter_family(program: str) -> str | None:
+    if re.fullmatch(r"python(\d+(\.\d+)*)?w?|py", program):
+        return "python"
+    if program in ("node", "ruby", "perl"):
+        return program
+    if program in POSIX_SHELLS:
+        return "shell"
+    return None
+
+
+AWK_PROGRAM_FILES = ("--file", "--include", "--exec")
+
+
+def _stdin_path(value: str) -> bool:
+    """A program-file value that may be stdin: a stdin name, a path through `/dev/std…`,
+    `/dev/fd/`, `/proc/` (`/dev/../dev/stdin`), or a glob (`/de?/stdin`)."""
+    text = _slashes(value.strip("'\""))
+    return (
+        is_stdin_name(value)
+        or bool(re.search(r"/dev/(std|fd/)|/proc/", text))
+        or bool(re.search(r"[*?\[]", text))
+    )
+
+
+def _awk_reads_stdin(args: list[str]) -> bool:
+    """Whether awk takes program text from stdin: the value of `-f`/`-i`/`-E` (attached,
+    `-f-`, or the next word, `-f /de?/stdin`) or of `--file`/`--include`/`--exec` (and
+    their abbreviations) is one (_stdin_path), or the program text has gawk's `@include`
+    of one. The program text and the data operands are not judged otherwise: `print >
+    "/dev/stderr"` and a data file `-` are ordinary (rounds 4 and 5, 2026-12-03)."""
+    program_given = False
+    k = 0
+    while k < len(args):
+        a = args[k]
+        value: str | None = None
+        if a == "--":
+            break
+        if re.fullmatch(r"-[fiE].*", a):
+            value = a[2:] or (args[k + 1] if k + 1 < len(args) else "")
+            k += 0 if a[2:] else 1
+            program_given |= a[1] == "f"
+        elif a.startswith("--"):
+            head, eq, rest = a.partition("=")
+            if any(_long_prefix(head, n, 3) for n in AWK_PROGRAM_FILES):
+                value = rest if eq else (args[k + 1] if k + 1 < len(args) else "")
+                k += 0 if eq else 1
+                program_given |= _long_prefix(head, "--file", 3)
+        elif not a.startswith("-") and not program_given:
+            if "@include" in a and re.search(r"/dev/|/proc/|[\"']-[\"']", a):
+                return True
+            program_given = True  # the program text; the words after it are data
+        if value is not None and _stdin_path(value):
+            return True
+        k += 1
+    return False
+
+
+def stdin_is_code(program: str, args: list[str]) -> bool:
+    """Whether a program fed by a pipe may take its program text from that pipe (G5). An
+    allow-list: data goes only into `<interpreter> [plain flags] -c|-e|-m <code>` or a
+    script file (`git diff | python -I -c '…'`, `| perl -ne '…'`, `| python x.py`); any
+    other option, a value option, `+x`, `-` or `/dev/stdin` counts as code from the pipe
+    (re-review and re-audit, 2026-12-02). A shell's `-c` code that reads stdin
+    (`source /dev/stdin`) counts too."""
+    if "$" in program or "`" in program:
+        return True
+    if program in AWKS:
+        return _awk_reads_stdin(args)
+    family = _interpreter_family(program)
+    if family is None:
+        return program in STDIN_CODE_RUNNERS
+    plain, codes = NO_VALUE_LETTERS[family], CODE_LETTERS[family]
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if is_stdin_name(a):
+            return True
+        if family == "node" and a in ("--eval", "--print"):
+            return False
+        if a.startswith("-") and not a.startswith("--") and len(a) > 1:
+            letters = a[1:]
+            if family == "python" and re.fullmatch(r"\d+(\.\d+)?(-\d+)?", letters):
+                k += 1  # `py -3`, `py -3.12`: the launcher's version
+                continue
+            if family == "python" and letters[0] in "XW":
+                k += 1 if len(letters) > 1 else 2  # `-X utf8`, `-Wignore`: a value
+                continue
+            if letters[-1] in codes and set(letters[:-1]) <= set(plain):
+                code = _slashes(args[k + 1]) if k + 1 < len(args) else ""
+                return family == "shell" and any(n in code for n in STDIN_NAMES - {"-"})
+            if set(letters) <= set(plain):
+                k += 1
+                continue
+            return True  # a value option or one not read here
+        # an option not read here counts as code; a script file means the pipe is data
+        return a.startswith(("-", "+"))
+    return True  # no code given: the program is what the pipe sends
+
+
+def check_read_only_pipeline_stage(
+    commands: Sequence[SimpleCommand],
+    index: int,
+    program: str,
+    dialect: Dialect = "bash",
+    line: str = "",
+) -> None:
+    """A read-only subagent: no program text through a pipe (G5), sed scripts that only
+    print or write in place (G6, G7), xargs only into readers (G8), no command runners
+    that hide what they run (`parallel`, `unbuffer`), no program named by a variable, no
+    wrapper whose options cannot be read. A PowerShell assignment is judged by the command
+    it assigns from, and a bare `$x` there is a value, not a call (round 3, 2026-12-03)."""
+    agent = read_only_agent()
+    if not agent:
+        return
+    cmd = commands[index]
+
+    def refuse(what: str) -> None:
+        block(READ_ONLY_REASON.format(agent=agent, what=what))
+
+    words = list(cmd.words)
+    called = False
+    if dialect == "powershell":
+        words = _without_assignment(words)
+        if not words:
+            return  # `$env:X='y'`: a value is set, nothing runs
+        if words[0] in ("&", ".") and len(words) > 1:
+            words, called = words[1:], True
+    lead = after_wrappers(words)
+    if lead is None:
+        refuse("run a command behind wrapper options the guard cannot read")
+    lead = lead or []
+    # A PowerShell statement that starts with a value (`$x -eq 1`, `$_.Name`, `[int]$n =
+    # 5`, `$x += 1`) is an expression and runs nothing (round 4, 2026-12-03: refusing them
+    # broke if/foreach/ForEach-Object). The parser drops the call operator, so the raw
+    # line tells whether this statement is called: `& $c`, `& "$c"`, `. ($c)`, `.$c`
+    # (round 5, 2026-12-03: judged per statement, `&` elsewhere on the line is not it).
+    if (
+        dialect == "powershell"
+        and not called
+        and lead
+        and (re.match(r"[$\[@(]", lead[0]) or "$" in lead[0])  # `"exit $x"` too
+        and not re.match(r"[&.][\"'$({]", lead[0])
+        and not re.search(
+            r"(?:^|[;|{(\n])\s*[&.]\s*\(?\s*[\"']?" + re.escape(lead[0]), line
+        )
+    ):
+        return
+    name = _basename(lead[0]) if lead else program
+    rest = lead[1:]
+    if "$" in name or "`" in name:
+        refuse("run a program named by a variable or a substitution")
+    if name in COMMAND_RUNNERS or program in COMMAND_RUNNERS:
+        refuse(f"run a command through `{name}`")
+    if name in ("source", ".") and rest[:1] and is_stdin_name(rest[0]):
+        refuse(f"run `{name}` on what stdin sends")
+    prev = index - 1
+    while prev >= 0 and commands[prev].nested and not cmd.nested:
+        prev -= 1  # a substitution of this stage runs before it; look past it
+    # a command inside a block or substitution is fed only by a pipe inside it, not by
+    # the outer one (`$files | ForEach-Object { $_.Name }`)
+    inner_pipe = not cmd.nested or (prev >= 0 and commands[prev].nested)
+    if inner_pipe and prev >= 0 and commands[prev].op_after in ("|", "|&"):
+        inner = None
+        if _interpreter_family(name) is None:
+            inner = _run_by(name, rest, [a for a in rest if not a.startswith("-")])
+        if stdin_is_code(*(inner or (name, rest))):
+            refuse("pipe program text into a shell or interpreter")
+    if name == "sed":  # also behind a wrapper (`stdbuf -o0 sed …`)
+        if any(a.startswith("--") and _long_prefix(a, "--in-place", 3) for a in rest):
+            refuse("edit a file in place with sed")
+        for a in rest:  # a short `-i` in a cluster, before any `-e`/`-f`/`-l` value
+            if a.startswith("-") and not a.startswith("--"):
+                letters = re.split(r"[efl]", a[1:], maxsplit=1)[0]
+                if "i" in letters:
+                    refuse("edit a file in place with sed")
+        scripts = _sed_scripts(rest)
+        if scripts is None or not all(sed_script_prints_only(s) for s in scripts):
+            refuse("run a sed script that does more than print")
+    if name == "xargs":
+        ran = xargs_program(lead)
+        if ran and ran not in XARGS_READERS:
+            refuse(f"run `{ran}` through xargs")
+
+
+SED_PRINT_COMMANDS = set("pdl=qQnNPDhHgGxz")
+SED_SAFE_S_FLAGS = set("gpiImM0123456789")
+
+
+def _skip_bracket(script: str, k: int) -> int | None:
+    """The index after a bracket expression starting at `script[k] == "["` (`[]x]`,
+    `[^]x]`, `[[:space:]]`), else None. Inside it a delimiter is an ordinary character,
+    as GNU sed reads `s/[/]/x/`."""
+    n = len(script)
+    j = k + 1
+    if j < n and script[j] == "^":
+        j += 1
+    if j < n and script[j] == "]":
+        j += 1
+    while j < n:
+        if script[j] == "[" and j + 1 < n and script[j + 1] in ":.=":
+            end = script.find(script[j + 1] + "]", j + 2)
+            if end < 0:
+                return None
+            j = end + 2
+            continue
+        if script[j] == "]":
+            return j + 1
+        j += 1
+    return None
+
+
+def _skip_regex(script: str, k: int, delim: str) -> int | None:
+    """The index of the delimiter that ends a regex starting at `k`, else None."""
+    n = len(script)
+    while k < n and script[k] != delim:
+        if script[k] == "\\":
+            k += 2
+        elif script[k] == "[":
+            after = _skip_bracket(script, k)
+            if after is None:
+                return None
+            k = after
+        else:
+            k += 1
+    return k if k < n else None
+
+
+def _sed_address(script: str, k: int) -> int | None:
+    """The index after an address (`12`, `$`, `/re/`, `\\%re%`, `first~step`), else None
+    (also for a regex that does not end)."""
+    if k < len(script) and (script[k].isdigit() or script[k] == "$"):
+        while k < len(script) and (script[k].isdigit() or script[k] in "$~"):
+            k += 1
+        return k
+    if k < len(script) and script[k] in "/\\":
+        delim = script[k] if script[k] == "/" else script[k + 1 : k + 2]
+        if not delim:
+            return None
+        end = _skip_regex(script, k + (1 if script[k] == "/" else 2), delim)
+        if end is None:
+            return None
+        k = end + 1
+        while k < len(script) and script[k] in "IM":  # /re/I
+            k += 1
+        return k
+    return None
+
+
+def sed_script_prints_only(script: str) -> bool:
+    """Whether a sed script only selects and prints (G6, G7): addresses (`addr,+N` and
+    `addr,~N` too), `s///` with harmless flags, `y///`, labels and the printing commands.
+    `e`, `w`, `W`, `r`, `R`, the `e`/`w` flags of `s`, text commands and anything not read
+    here count as unsafe. A label ends at a blank, as GNU sed reads `:a w x`; a bracket
+    expression hides the delimiter, as in `s/[/]/x/`."""
+    k, n = 0, len(script)
+    while k < n:
+        c = script[k]
+        if c in " \t\n;{}!":
+            k += 1
+            continue
+        if c == "#":
+            end = script.find("\n", k)
+            k = n if end < 0 else end
+            continue
+        if c in "/\\" or c.isdigit() or c == "$":
+            nxt = _sed_address(script, k)
+            if nxt is None:
+                return False
+            k = nxt
+            if k < n and script[k] == ",":
+                if k + 1 < n and script[k + 1] in "+~":
+                    k += 2
+                    while k < n and script[k].isdigit():
+                        k += 1
+                    continue
+                after = _sed_address(script, k + 1)
+                if after is None:
+                    return False
+                k = after
+            continue
+        if c in SED_PRINT_COMMANDS:
+            k += 1
+            continue
+        if c in ":bTt":  # a label or a branch to one: a word, after optional blanks
+            k += 1
+            while k < n and script[k] in " \t":
+                k += 1
+            while k < n and script[k] not in " \t;\n}":
+                k += 1
+            continue
+        if c in "sy" and k + 1 < n:
+            delim = script[k + 1]
+            if delim in "\\\n":
+                return False
+            if c == "s":
+                end = _skip_regex(script, k + 2, delim)  # the regex: brackets count
+            else:
+                end = script.find(delim, k + 2)
+            if end is None or end < 0:
+                return False
+            j = end + 1  # the replacement: a bracket there is a plain character
+            while j < n and script[j] != delim:
+                j += 2 if script[j] == "\\" else 1
+            if j >= n:
+                return False
+            j += 1
+            flags_end = j
+            while flags_end < n and script[flags_end] not in ";\n}":
+                flags_end += 1
+            flags = script[j:flags_end].strip()
+            if c == "s" and not set(flags) <= SED_SAFE_S_FLAGS:
+                return False  # `w file`, `e`, or something not read here
+            if c == "y" and flags:
+                return False
+            k = flags_end
+            continue
+        return False
+    return True
+
+
+def _sed_scripts(args: list[str]) -> list[str] | None:
+    """The scripts of a sed command line: the `-e` values (attached, `-e'w x'`, or in a
+    cluster, `-ne…`), the `--expression` values and their abbreviations (`--e=…`), else its
+    first plain word. None when the script comes from a file (`-f`, see sed_reads_script)."""
+    scripts: list[str] = []
+    plain: list[str] = []
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a == "--":
+            plain += args[k + 1 :]
+            break
+        if sed_reads_script(a):
+            return None
+        if a.startswith("--"):
+            head, eq, value = a.partition("=")
+            if _long_prefix(head, "--expression", 3):
+                if not eq:
+                    value = args[k + 1] if k + 1 < len(args) else ""
+                    k += 1
+                scripts.append(value)
+            elif not eq and _long_prefix(head, "--line-length", 3):
+                k += 1
+            k += 1
+            continue
+        if a.startswith("-") and len(a) > 1:
+            for j, ch in enumerate(a[1:]):
+                if ch in "el":
+                    value = a[j + 2 :]
+                    if not value:
+                        value = args[k + 1] if k + 1 < len(args) else ""
+                        k += 1
+                    if ch == "e":
+                        scripts.append(value)
+                    break
+                if ch == "i":  # the rest is the backup suffix
+                    break
+            k += 1
+            continue
+        plain.append(a)
+        k += 1
+    if scripts:
+        return scripts
+    return plain[:1] or None
+
+
+RECURSIVE_GREPS = {"grep", "egrep", "fgrep"}
+GREP_SHORT_VALUED = set("ABCDdefmX")  # -X MATCHER: undocumented, still takes a value
+GREP_LONG_VALUED = (
+    "--regexp", "--file", "--max-count", "--after-context", "--before-context",
+    "--context", "--label", "--include", "--exclude", "--exclude-dir", "--exclude-from",
+    "--binary-files", "--devices", "--directories", "--group-separator",
+)  # fmt: skip
+GREP_FILTERS = ("include", "exclude", "exclude-dir", "exclude-from")
+SIGHT_LIMIT = 10000  # entries looked at per start folder: the check stays fast
+SKIPPED_SUBDIRS = (".git", "node_modules", ".venv")
+
+
+def _recurse_value(value: str) -> bool:
+    """`-d`/`--directories` values grep reads as `recurse` (argmatch takes a prefix)."""
+    return len(value) >= 3 and "recurse".startswith(value)
+
+
+def _grep_reading(args: list[str]) -> tuple[bool, list[str], dict[str, list[str]]]:
+    """How a grep reads: whether it recurses (`-r`, a cluster `-rA3`, `--recur`,
+    `-d rec`, `--dir=recurse`), its start words (option values and the pattern left
+    out), and its file filters."""
+    recursive = False
+    pattern_given = False
+    filters: dict[str, list[str]] = {f: [] for f in (*GREP_FILTERS, "order")}
+    plain: list[str] = []
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a == "--":
+            plain += args[k + 1 :]
+            break
+        if a.startswith("--"):
+            head, eq, value = a.partition("=")
+            valued = next((n for n in GREP_LONG_VALUED if head == n), None) or next(
+                (n for n in GREP_LONG_VALUED if _long_prefix(head, n, 4)), None
+            )
+            if _long_prefix(head, "--recursive", 5) or _long_prefix(
+                head, "--dereference-recursive", 5
+            ):
+                recursive = True
+            elif valued:
+                if not eq:
+                    value = args[k + 1] if k + 1 < len(args) else ""
+                    k += 1
+                pattern_given |= valued in ("--regexp", "--file")
+                recursive |= valued == "--directories" and _recurse_value(value)
+                if valued[2:] in filters:
+                    filters[valued[2:]].append(value.strip("'\""))
+                if valued in ("--include", "--exclude"):
+                    filters["order"].append(
+                        f"{valued[2:]}={value.strip(chr(39) + '"')}"
+                    )
+            k += 1
+            continue
+        if a.startswith("-") and len(a) > 1:
+            body = a[1:]
+            for j, ch in enumerate(body):
+                if ch in "rR":
+                    recursive = True
+                elif ch in GREP_SHORT_VALUED:
+                    value = body[j + 1 :]
+                    if not value:
+                        value = args[k + 1] if k + 1 < len(args) else ""
+                        k += 1
+                    pattern_given |= ch in "ef"
+                    recursive |= ch == "d" and _recurse_value(value)
+                    break
+            k += 1
+            continue
+        plain.append(a)
+        k += 1
+    return recursive, (plain if pattern_given else plain[1:]), filters
+
+
+FINDSTR_SWITCH = re.compile(r"(?://?|-)([A-Za-z]+)(?::(.*))?")
+
+
+def _findstr_reading(args: list[str]) -> tuple[bool, list[str]]:
+    """Whether a findstr recurses (`/s`, `//s` from Git Bash, `-s`, a cluster `/si`) and
+    the folders it searches: those of `/d:a;b`, else the folders its file specs start in."""
+    letters = ""
+    plain: list[str] = []
+    pattern_given = False
+    dirs: list[str] = []
+    for a in args:
+        m = FINDSTR_SWITCH.fullmatch(a)
+        if not m:
+            plain.append(a)
+            continue
+        name = m.group(1).lower()
+        letters += name
+        if m.group(2) is not None:
+            pattern_given |= name[-1:] in "cg"
+            if name[-1:] == "d":
+                dirs += [d for d in m.group(2).split(";") if d]
+    specs = plain if pattern_given else plain[1:]
+    starts = dirs or [os.path.dirname(s) or "." for s in specs] or ["."]
+    return "s" in letters, starts
+
+
+def _secrets_in_sight(folder: str) -> list[str] | None:
+    """The secret files directly in `folder` or one folder below it (`sub/.env`), or None
+    when more than SIGHT_LIMIT entries would have to be looked at."""
+    hits: list[str] = []
+    seen = 0
+    subdirs: list[os.DirEntry[str]] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                seen += 1
+                if seen > SIGHT_LIMIT:
+                    return None
+                if entry.is_file() and is_secret_path(entry.path):
+                    hits.append(entry.name)
+                elif entry.is_dir() and entry.name not in SKIPPED_SUBDIRS:
+                    subdirs.append(entry)
+    except OSError:
+        return hits
+    for sub in subdirs:
+        seen += 1  # opening a folder costs even when it is empty
+        try:
+            with os.scandir(sub.path) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > SIGHT_LIMIT:
+                        return None
+                    # the whole path: `.aws/credentials`, `.ssh/config` are secret by
+                    # their folder (round 3, 2026-12-03)
+                    if entry.is_file() and is_secret_path(entry.path):
+                        hits.append(f"{sub.name}/{entry.name}")
+        except OSError:
+            continue
+    return hits
+
+
+def _filtered_out(hit: str, filters: dict[str, list[str]]) -> bool:
+    """Whether grep's filters leave the secret file `hit` (`name` or `sub/name`) unread.
+    GNU grep: the last --include/--exclude that matches a file decides; a file none
+    matches is read unless the first of them is an --include (round 3, 2026-12-03).
+    Python's fnmatch reads a bracket (`[^.]`) unlike grep's, and a brace is the shell's:
+    a pattern with either does not count. Such an exclude excludes nothing here, and such
+    an include makes the outcome unknown (the file counts as read)."""
+    import fnmatch
+
+    *dirs, name = hit.split("/")
+    exclude_dirs = [p for p in filters["exclude-dir"] if not re.search(r"[\[{]", p)]
+    if any(fnmatch.fnmatchcase(d, p) for d in dirs for p in exclude_dirs):
+        return True
+    order = [tuple(e.split("=", 1)) for e in filters.get("order", [])]
+    if any(k == "include" and re.search(r"[\[{]", p) for k, p in order):
+        return False
+    last = None
+    for kind, pattern in order:
+        if not re.search(r"[\[{]", pattern) and fnmatch.fnmatchcase(name, pattern):
+            last = kind
+    if last is not None:
+        return last == "exclude"
+    return bool(order) and order[0][0] == "include"
+
+
+def check_recursive_search(program: str, args: list[str], here: str) -> None:
+    """G9 (user decision 2026-12-01): a recursive grep (or `findstr /s`) from a folder with
+    a secret file in sight (in it or one level down) prints that file's matching lines.
+    Refused unless the search's filters leave every such file out; a folder without one in
+    sight is searched as before. A start the guard cannot read (`"$d"`, `$(pwd)`) is
+    refused: a variable can name any folder (re-audit, 2026-12-02)."""
+    filters: dict[str, list[str]] = {f: [] for f in GREP_FILTERS}
+    if program in RECURSIVE_GREPS:
+        recursive, starts, filters = _grep_reading(args)
+        starts = starts or ["."]
+    elif program == "findstr":
+        recursive, starts = _findstr_reading(args)
+    else:
+        return
+    if not recursive:
+        return
+    import glob  # lazy: only a recursive search needs it
+
+    folders: list[tuple[str, str]] = []
+    for start in starts:
+        if "{" in start:  # the shell expands `{sub,zz}`; the guard does not
+            block(
+                f"a recursive search from {start} starts in folders the guard cannot "
+                "tell; name each folder"
+            )
+        if "$" in start or "`" in start or "%" in start:
+            told = as_path(start, here)  # `$HOME/x`, `$(pwd)`, `$env:TEMP` are known
+            if told:
+                if os.path.isdir(told):
+                    folders.append((start, told))
+                continue
+            block(
+                f"a recursive search from {start} starts in a folder the guard cannot "
+                "tell; name the folder, or search the tracked files with `git grep` "
+                "(without --no-index or --untracked)"
+            )
+        if re.search(r"[*?\[]", start):
+            # a glob: grep recurses into the folders it matches, not the one it is in
+            base = start if os.path.isabs(start) else os.path.join(here, start)
+            folders += [(m, m) for m in glob.glob(base) if os.path.isdir(m)]
+            continue
+        folder = as_path(start, here)
+        if folder and os.path.isdir(folder):
+            folders.append((start, folder))
+    for start, folder in folders:
+        hits = _secrets_in_sight(folder)
+        if hits is None:
+            block(
+                f"a recursive search from {start} reaches more files than the guard can "
+                "look through for secret files; search a narrower folder or the tracked "
+                "files with `git grep` (without --no-index or --untracked)"
+            )
+        left = [h for h in hits or [] if not _filtered_out(h, filters)]
+        if left and program == "findstr":
+            block(
+                f"a recursive findstr from {start} reads the secret file {left[0]} in "
+                "it; search a folder without one, or the tracked files with `git grep` "
+                "(without --no-index or --untracked)"
+            )
+        if left:
+            block(
+                f"a recursive search from {start} reads the secret file {left[0]} in it; "
+                f"add --exclude='{left[0].rsplit('/', 1)[-1]}' (--exclude-dir for a "
+                "folder) or search the tracked files with `git grep` (without "
+                "--no-index or --untracked)"
+            )
+
+
 def check_substituted_script(
     commands: Sequence[SimpleCommand], index: int, program: str, args: list[str]
 ) -> None:
@@ -1940,13 +2845,41 @@ def check_parsed(
                         f"command touches a secret file (the filter {chosen} selects {hit})"
                     )
         downstream = _downstream(commands, index)
-        if downstream and not (index == 0 and len(commands) == 1 + len(downstream)):
-            # final audit: piped on, the listing is names only when that pipeline is the
-            # whole line; a statement before it can redefine a filter (`function head {
-            # xargs cat; }`, an alias, PATH). Each tool call starts a fresh shell.
+        # final audit / hygiene-p3 G1-G3: the listing is names only when git (and the
+        # filters it is piped through) is the whole line; a statement before it can
+        # redefine a filter or git itself (`function git { cat "$3"; }`, an alias, PATH).
+        # Each tool call starts a fresh shell.
+        whole_line = index == 0 and len(commands) == 1 + len(downstream or [])
+        # G4 (step 6, 2026-12-03): an ignored listing may go into name filters in a
+        # longer line too, when the line redefines no program (the corpus had 30 such
+        # `git status --ignored | head` lines); the names-only exception keeps whole_line
+        listing_downstream = (
+            downstream
+            if not REDEFINES.search(command)
+            else ([] if downstream else None)
+        )
+        if downstream and not whole_line:
             downstream = []
-        if program == "git" and git_names_only(cmd, args, downstream):
+        if program == "git" and whole_line and git_names_only(cmd, args, downstream):
             data = set(range(len(args)))  # names a file, cannot print it
+        check_ignored_listing(cmd, whole_line, listing_downstream, command)
+        check_read_only_pipeline_stage(commands, index, program, dialect, command)
+        # also behind a wrapper (`ionice grep -r`); behind one whose options are not
+        # read, from the first search word (round 4, 2026-12-03)
+        lead = after_wrappers(list(cmd.words))
+        if lead is None:
+            k = next(
+                (
+                    k
+                    for k, w in enumerate(cmd.words)
+                    if _basename(w) in RECURSIVE_GREPS | {"findstr"}
+                ),
+                None,
+            )
+            lead = list(cmd.words[k:]) if k is not None else []
+        if lead:
+            check_recursive_search(_basename(lead[0]), lead[1:], here)
+        check_recursive_search(program, args, here)
         fed_by = _feeder(commands, index)
         check_isolation(program, args, dialect, here, data, fed_by)
         code = code_indexes(program, args)

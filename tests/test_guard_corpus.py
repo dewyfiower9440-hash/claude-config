@@ -46,6 +46,17 @@ PROTECTED_MARKS = (
     "protected folder of ~/.claude",
     "walks through the protected folders",
 )
+# hygiene-p3 (2026-12-03): the guard now refuses, on purpose, a recursive grep from a start
+# it cannot tell or one that reads a secret file in sight (G9), and an ignored-file list
+# handed to something other than a name filter (G4). Past commands that did so (12 of
+# 11,567 on 2026-12-03) are counted under a ceiling and printed, like the protected ones.
+HYGIENE_MARKS = (
+    "starts in a folder the guard cannot tell",
+    "starts in folders the guard cannot tell",
+    "reads the secret file",
+    "git lists the ignored files (where secret files live)",
+)
+HYGIENE_CEILING = 25
 REVIEWED_NEW_BLOCKS = {
     "env | cut -d= -f1": "bare `env` streams every environment value into the pipe; legacy only caught `env` at line end",
 }
@@ -134,6 +145,7 @@ def main() -> None:
     new_blocks: list[str] = []
     relaxed: list[str] = []
     protected: list[str] = []
+    hygiene: list[str] = []
     unexplained: list[str] = []
     asked: collections.Counter[str] = collections.Counter()
     # The transcripts do not say where a command ran. Judged from a folder that is nobody's
@@ -157,6 +169,8 @@ def main() -> None:
                 # exempted by the reason's wording alone: a rule that words its refusal
                 # like the protected-folder rules would hide every command it blocks
                 unexplained.append(f"{tool}: {cmd[:160]!r}")
+        elif new and not old and any(mark in said.getvalue() for mark in HYGIENE_MARKS):
+            hygiene.append(f"{tool}: {cmd[:160]!r}")
         elif new and not old:
             reviewed = REVIEWED_NEW_BLOCKS_EXACT.get(cmd) or next(
                 (r for p, r in REVIEWED_NEW_BLOCKS.items() if cmd.startswith(p)), None
@@ -192,10 +206,19 @@ def main() -> None:
             f"  TOO MANY: {len(protected)} exempted commands, more than {PROTECTED_CEILING}: "
             "look at what the protected-folder rules block now, then raise the ceiling"
         )
+    print(f"blocked by the hygiene-p3 rules (G4, G9), on purpose: {len(hygiene)}")
+    for c in hygiene:
+        print("  HYGIENE", c)
+    hygiene_over = len(hygiene) > HYGIENE_CEILING
+    if hygiene_over:
+        print(
+            f"  TOO MANY: {len(hygiene)} commands blocked by the hygiene-p3 rules, more than "
+            f"{HYGIENE_CEILING}: look at what G4/G9 block now, then raise the ceiling"
+        )
     print(f"no longer blocked (review): {len(relaxed)}")
     for c in relaxed[:40]:
         print("  RELAXED", c)
-    failures = len(new_blocks) + len(unexplained) + int(over)
+    failures = len(new_blocks) + len(unexplained) + int(over) + int(hygiene_over)
     print("FAILURES:", failures)
     sys.exit(1 if failures else 0)
 
