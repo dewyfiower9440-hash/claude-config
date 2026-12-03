@@ -37,6 +37,16 @@ SECRET_PATH_PATTERNS = [
     r"(^|[\\/])\.git-credentials$",
     r"(^|[\\/])\.netrc$",
     r"(^|[\\/])secrets?\.(json|ya?ml|toml)$",
+    # ext-adopt A3 (2026-12-03): other tools' credential files (karanb192/claude-code-hooks
+    # protect-secrets listed them; the guard did not)
+    r"(^|[\\/])\.kube[\\/]config$",
+    # in a user profile only (where npm keeps tokens); a project's .npmrc holds pnpm
+    # settings such as node-linker (review, 2026-12-03)
+    r"(^~|(^|[\\/])Users[\\/][^\\/]+)[\\/]\.npmrc$",
+    r"(^|[\\/])\.pypirc$",
+    r"(^|[\\/])\.docker[\\/]config\.json$",
+    r"(^|[\\/])gcloud[\\/](credentials|access_tokens)\.db$",
+    r"(^|[\\/])gcloud[\\/](legacy_credentials([\\/]|$)|application_default_credentials\.json$)",
     # discipline's signed plan approvals and their HMAC key: hooks only, never tools
     r"(^|[\\/])\.claude[\\/]discipline([\\/]|$)",
 ]
@@ -147,8 +157,48 @@ def block_secret(token: str, reason: str) -> None:
     block(reason)
 
 
-def is_secret_path(path: str) -> bool:
+def windows_path_aliases(path: str) -> str:
+    """The file a Windows path names, its aliases taken off (ext-adopt review,
+    2026-12-03): the default stream (`x::$DATA`, `x:$DATA`), trailing dots and spaces
+    of each part (`x.`, `x `), and empty or `.` parts (`a//b`, `a/./b`)."""
+    import posixpath
+
     p = path.replace("\\", "/")
+    # `\\?\C:\x`, `\\.\C:\x`, `\\?\UNC\host\share` (review round 2, 2026-12-03)
+    p = re.sub(
+        r"^//[?.]/(unc/)?",
+        lambda m: "//" if m.group(1) else "",
+        p,
+        flags=re.IGNORECASE,
+    )
+    # the user profile by its variables, as `~` (round 2: `$HOME/.npmrc`)
+    p = re.sub(
+        r"^(\$\{?home\}?|\$env:(userprofile|home)|%userprofile%|%home%)(?=/|$)",
+        "~",
+        p,
+        flags=re.IGNORECASE,
+    )
+    drive, sep, rest = p.partition(":/") if re.match(r"^[A-Za-z]:/", p) else ("", "", p)
+    parts = []
+    for part in rest.split("/"):
+        before = None
+        while before != part:  # `x::$DATA.`, `x. ::$DATA`: until nothing more comes off
+            before = part
+            part = part.rstrip(". ") or part
+            part = re.sub(
+                r"(::?\$data|:\$i30:\$index_allocation|::\$index_allocation)$",
+                "",
+                part,
+                flags=re.IGNORECASE,
+            )
+        parts.append(part)
+    joined = "/".join(parts)
+    rest = posixpath.normpath(joined) if joined else joined  # `//`, `/./`, `x/../`
+    return f"{drive}{sep}{rest}"
+
+
+def is_secret_path(path: str) -> bool:
+    p = windows_path_aliases(path)
     if any(re.search(a, p, re.IGNORECASE) for a in SECRET_ALLOW):
         return False
     return any(re.search(s, p, re.IGNORECASE) for s in SECRET_PATH_PATTERNS)
@@ -684,6 +734,7 @@ _asks: list[str] = []  # questions for the user; a block anywhere in the command
 # makes the shell follow (2026-11-18: a reviewer killed every grep on the machine by name).
 READ_ONLY_AGENTS = {
     "code-reviewer",
+    "docs-drift",
     "result-verifier",
     "security-auditor",
     "test-runner",
@@ -1588,6 +1639,12 @@ def check_confirmations(program: str, args: list[str]) -> None:
         if acts:
             _asks.append(f"`find {acts[0]}` acts on every file it matches")
         return
+    if program == "gh":
+        check_gh_confirmations(args)
+        return
+    if program in ("docker", "docker-compose", "podman"):
+        check_docker_confirmations(program, args)
+        return
     if program != "git":
         return
     sub = git_subcommand(args)
@@ -1612,6 +1669,77 @@ def check_confirmations(program: str, args: list[str]) -> None:
         or any(re.fullmatch(r":[^:\s]+", a) for a in rest)
     ):
         _asks.append("this `git push` deletes or overwrites remote branches")
+
+
+# ext-adopt A2 (2026-12-03): gh commands that delete or close something on GitHub, the
+# user's to confirm (in auto mode only the classifier judged them before)
+GH_DESTRUCTIVE = {
+    "repo": {"delete", "archive", "rename"},
+    "release": {"delete", "delete-asset"},
+    "pr": {"merge", "close"},
+    "issue": {"close", "delete", "transfer"},
+    "secret": {"delete", "remove"},
+    "variable": {"delete", "remove"},
+    "label": {"delete"},
+    "cache": {"delete"},
+    "run": {"delete"},
+    "gist": {"delete"},
+    "ssh-key": {"delete"},
+    "gpg-key": {"delete"},
+}
+
+
+def _command_words(args: list[str], valued: set[str]) -> list[str]:
+    """The words of a CLI's command path, lower-cased: options left out, and the value
+    after an option of `valued` (`-R o/r`, `-f x.yml`) too (review, 2026-12-03: a value
+    took the place of the sub-command)."""
+    words: list[str] = []
+    k = 0
+    while k < len(args):
+        a = args[k]
+        if a.startswith("-"):
+            k += 2 if a in valued and "=" not in a else 1
+            continue
+        words.append(a.lower())
+        k += 1
+    return words
+
+
+GH_VALUED = {"-R", "--repo", "--hostname"}
+DOCKER_VALUED = {
+    "-f", "--file", "-p", "--project-name", "-H", "--host", "-c", "--context", "--env-file",
+    "--project-directory", "--profile", "--log-level", "--config",
+}  # fmt: skip
+
+
+def check_gh_confirmations(args: list[str]) -> None:
+    words = _command_words(args, GH_VALUED)
+    if len(words) >= 2 and words[1] in GH_DESTRUCTIVE.get(words[0], set()):
+        _asks.append(
+            f"`gh {words[0]} {words[1]}` deletes or closes something on GitHub"
+        )
+    elif words[:3] == ["repo", "deploy-key", "delete"]:
+        _asks.append("`gh repo deploy-key delete` removes a deploy key")
+    elif words[:2] == ["repo", "edit"] and any(
+        a.lower().startswith("--visibility") for a in args
+    ):
+        _asks.append("`gh repo edit --visibility` can make a private repository public")
+
+
+def check_docker_confirmations(program: str, args: list[str]) -> None:
+    """ext-adopt A5 (2026-12-03): removing volumes deletes the data in them."""
+    words = _command_words(args, DOCKER_VALUED)
+    if program in ("docker", "podman") and words[:1] == ["compose"]:
+        words = words[1:]
+    volumes = any(
+        a in ("-v", "--volumes") or a.lower().startswith("--volumes=") for a in args
+    )
+    if words[:2] in (["volume", "rm"], ["volume", "remove"], ["volume", "prune"]):
+        _asks.append("removing docker volumes deletes the data in them")
+    elif words[:1] == ["down"] and volumes:
+        _asks.append("`compose down -v` deletes the volumes and their data")
+    elif words[:2] == ["system", "prune"] and volumes:
+        _asks.append("`docker system prune --volumes` deletes volumes and their data")
 
 
 def check_isolation(
@@ -1691,6 +1819,37 @@ def check_isolation(
             block(SWEEP_REASON.format(root=word if starts else "the current folder"))
 
 
+def _without_assignments(command: str, dialect: Dialect) -> str:
+    """The PowerShell line with each statement's assignment taken off (`$x = rm zz` ->
+    `rm zz`), for the write-target reader, which parses the text itself (ext-adopt H1).
+    A line without one, or one that does not parse, comes back as it is."""
+    if dialect != "powershell":
+        return command
+    from shellparse import ParseError, parse
+
+    try:
+        commands = parse(command, dialect)
+    except ParseError:
+        return command
+    stripped = [_without_assignment(c.words) for c in commands]
+    if all(s == c.words for s, c in zip(stripped, commands, strict=True)):
+        return command
+    parts: list[str] = []
+    for words, c in zip(stripped, commands, strict=True):
+        if not words:
+            continue
+        parts.append(
+            " ".join(
+                "'" + w.replace("'", "''") + "'"
+                if re.search(r"[\s;|&'\"`(){}]", w)
+                else w
+                for w in words
+            )
+        )
+        parts.append(c.op_after if c.op_after in ("|", ";", "&&", "||") else ";")
+    return " ".join(parts[:-1])
+
+
 def check_read_only_writes(command: str, dialect: Dialect, cwd: str) -> None:
     """A read-only subagent writes nothing a command line shows, outside the temp folder."""
     agent = read_only_agent()
@@ -1701,7 +1860,9 @@ def check_read_only_writes(command: str, dialect: Dialect, cwd: str) -> None:
     from shellwrites import write_targets
     from verification import _inside
 
-    targets, unknown = write_targets(command, dialect, cwd)
+    targets, unknown = write_targets(
+        _without_assignments(command, dialect), dialect, cwd
+    )
     temp = tempfile.gettempdir()
     outside = [t for t in targets if not _inside(t, temp)]
     if outside:
@@ -1779,12 +1940,12 @@ def check_outer_pipelines(commands: Sequence[SimpleCommand]) -> None:
             while j >= 0 and commands[j].nested:
                 progs.append(prog(j))
                 j -= 1
-        consumers: list[str] = []  # the stages after the first, which read the pipe
+        consumers: list[int] = []  # the stages after the first, which read the pipe
         k = i
         while True:
             progs.append(prog(k))
             if k != i:
-                consumers.append(prog(k))
+                consumers.append(k)
             if commands[k].op_after not in ("|", "|&"):
                 break
             k += 1
@@ -1794,10 +1955,26 @@ def check_outer_pipelines(commands: Sequence[SimpleCommand]) -> None:
             if k >= n:
                 break
         if any(p in DOWNLOADERS for p in progs) and any(
-            p in SCRIPT_RUNNERS for p in consumers
+            _runs_piped_code(*program_and_args(commands[c])) for c in consumers
         ):
             block("pipe from internet to a shell")
         i = k + 1
+
+
+def _runs_piped_code(program: str, args: list[str]) -> bool:
+    """Whether a pipeline stage runs what the pipe sends: a shell or `iex`, or an
+    interpreter that takes its program from stdin (`python3`, `node`, `python -`; not
+    `python -c '…json…'`, which reads it as data; ext-adopt A1, 2026-12-03)."""
+    if program in SCRIPT_RUNNERS or program in STDIN_CODE_RUNNERS:
+        return (
+            True  # also `ksh`, `cmd`, `source /dev/stdin`, `php` (review, 2026-12-03)
+        )
+    if _interpreter_family(program) is not None or program in AWKS:
+        return stdin_is_code(program, args)
+    inner = _run_by(program, args, [a for a in args if not a.startswith("-")])
+    if inner and inner[0] != program:  # `uv run python -`, `uvx python`
+        return _runs_piped_code(*inner)
+    return False
 
 
 # ---------------------------------------------------------------- hygiene-p3 (2026-12-01)
@@ -1945,14 +2122,124 @@ REDEFINES = re.compile(
 )
 
 
+# A PowerShell variable as an assignment target, after any type literals: `$x`, `$env:X`,
+# `${x}`, `$h.k`, `$x.$y`, `$x[0]`.
+PS_VARIABLE = re.compile(r"(?:\$\{[^}]+\}|\$[\w:]+)(?:\.\$?\w+|\[[^\]]*\])*")
+PS_ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%=", "??="}
+PS_ATTACHED_OP = re.compile(r"(?:[-+*/%]|\?\?)?=")
+
+
+def _type_literals(word: str) -> int:
+    """How many leading characters of `word` are balanced `[…]` type literals
+    (`[int[]]`, `[List[string]]`, `[ValidateNotNull()][string]`); 0 when none, -1 when
+    a bracket does not close."""
+    i = 0
+    while i < len(word) and word[i] == "[":
+        depth, j = 0, i
+        while j < len(word):
+            depth += {"[": 1, "]": -1}.get(word[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        if j >= len(word):
+            return -1
+        i = j + 1
+    return i
+
+
+def _target_end(word: str) -> int | None:
+    """Where an assignment target ends in `word` (type literals, a variable, the
+    parentheses and comma of `($a, $b)`), so that what follows is the operator or nothing;
+    None when the word does not start with one. A word of type literals alone counts
+    (`[string] $x`)."""
+    k = 0
+    while k < len(word) and word[k] == "(":
+        k += 1
+    t = _type_literals(word[k:])
+    if t < 0:
+        return None
+    k += t
+    m = PS_VARIABLE.match(word, k)
+    if m:
+        k = m.end()
+    elif t == 0:
+        return None
+    while k < len(word) and word[k] in "),":
+        k += 1
+    return k
+
+
+def _strip_assignment_once(words: list[str]) -> list[str] | None:
+    """One assignment taken off the front of a PowerShell statement, or None."""
+    if words and words[0] in PS_ASSIGN_OPS:
+        return words[
+            1:
+        ]  # `($x) = git …`: the parser leaves the target as its own command
+    # The parser splits a target with parentheses inside (`[ValidateNotNull()][string]$x`
+    # -> `[ValidateNotNull`, `][string]$x`): an operator whose words before it are all
+    # pieces of a target, one of them with a variable, ends one.
+    op_at = next((i for i, w in enumerate(words[:6]) if i and w in PS_ASSIGN_OPS), None)
+    if (
+        op_at is not None
+        and all(re.fullmatch(r"[\[\]()\w.:$,{}]+", w) for w in words[:op_at])
+        and any("$" in w for w in words[:op_at])
+    ):
+        return words[op_at + 1 :]
+    k = 0
+    while k < len(words):
+        if words[k] in (",", "(", ")"):
+            k += 1
+            continue
+        end = _target_end(words[k])
+        if end is None:
+            break
+        rest_of_word = words[k][end:]
+        if rest_of_word:
+            op = PS_ATTACHED_OP.match(rest_of_word)
+            if not op or k == 0 and end == 0:
+                return None
+            after = rest_of_word[op.end() :]
+            return ([after] if after else []) + words[k + 1 :]
+        k += 1
+    if 0 < k < len(words):
+        if words[k] in PS_ASSIGN_OPS:
+            return words[k + 1 :]
+        op = PS_ATTACHED_OP.match(words[k])
+        if op and op.end() < len(words[k]):  # `$x =git push`
+            return [words[k][op.end() :], *words[k + 1 :]]
+    return None
+
+
 def _without_assignment(words: list[str]) -> list[str]:
-    """A PowerShell assignment's command: `$f = git …` -> `git …`; `$env:X='y'` alone ->
-    nothing (it runs no program)."""
-    if len(words) >= 2 and re.fullmatch(r"\$[\w:]+", words[0]) and words[1] == "=":
-        return words[2:]
-    if words and re.fullmatch(r"\$[\w:]+=.*", words[0]):
-        return words[1:]
-    return words
+    """A PowerShell assignment's command: `$f = git …` -> `git …`, taken off as many times
+    as the statement chains them (`$x = $y = git …`), behind type literals (`[string] $x`,
+    `[List[string]]$x`), `($x) =`, `$a, $b =`, `${x} =`, `$x.$y =`, `+=`, and the attached
+    `$x=git …` / `$x =git …`; then a call operator (`. git …`, `& git …`) is taken off too
+    (ext-adopt H1 and its review, 2026-12-03: each of these hid the command from every
+    rule). What is left must run something: one value (a path, a here-string, a number)
+    stays where it was, an argument of the assignment, so the secret-file rules keep
+    judging it."""
+
+    def runs(rest: list[str]) -> bool:
+        return len(rest) > 1 or (
+            len(rest) == 1 and bool(re.fullmatch(r"[A-Za-z][\w.-]*", rest[0]))
+        )
+
+    current = words
+    while True:
+        stripped = _strip_assignment_once(current)
+        if stripped is None:
+            break
+        if not runs(stripped) and not (stripped[:1] and stripped[0] in (".", "&")):
+            return words if current is words else current
+        current = stripped
+    if (
+        len(current) > 1
+        and current[0] in (".", "&")
+        and not current[1].startswith(("$", "(", "{"))
+    ):
+        current = current[1:]  # `. git push`: the call operator runs the program named
+    return current
 
 
 def _git_in(words: list[str]) -> int | None:
@@ -1974,6 +2261,7 @@ def check_ignored_listing(
     whole_line: bool,
     downstream: list[tuple[str, list[str]]] | None,
     line: str = "",
+    was_assigned: bool = False,
 ) -> None:
     """G4: `git ls-files -oi --exclude-standard | xargs cat` prints every ignored file, the
     place secrets live, without naming one. The ignored list may be printed, or piped into
@@ -2010,7 +2298,11 @@ def check_ignored_listing(
         and not (k > 0 and words[k - 1] == "2" and w.startswith(">") and "2>" in line)
         for k, w in enumerate(words)
     )
-    assigned = "=" in cmd.words[:at] or any(w.startswith("$") for w in cmd.words[:at])
+    assigned = (
+        was_assigned
+        or "=" in cmd.words[:at]
+        or any(w.startswith("$") for w in cmd.words[:at])
+    )
     passed_on = (
         getattr(cmd, "nested", False)
         or assigned
@@ -2752,7 +3044,7 @@ def check_substituted_script(
 def check_parsed(
     command: str, dialect: Dialect, depth: int = 0, cwd: str | None = None
 ) -> None:
-    from shellparse import ParseError, parse, program_and_args
+    from shellparse import ParseError, SimpleCommand, parse, program_and_args
     from verification import cwd_at
 
     if depth > MAX_DEPTH:
@@ -2769,6 +3061,16 @@ def check_parsed(
                 )
             )
         return
+    assigned: set[int] = set()  # statements whose value is kept (G4: a list passed on)
+    if dialect == "powershell":
+        # ext-adopt H1: every rule below judges the command an assignment runs
+        unassigned = []
+        for k, c in enumerate(commands):
+            words = _without_assignment(c.words)
+            if words != c.words:
+                assigned.add(k)
+            unassigned.append(SimpleCommand(words, c.heredoc, c.op_after, c.nested))
+        commands = unassigned
     check_read_only_writes(command, dialect, base)
     pipeline: list[str] = []
     piped_heredocs: list[str] = []
@@ -2862,7 +3164,9 @@ def check_parsed(
             downstream = []
         if program == "git" and whole_line and git_names_only(cmd, args, downstream):
             data = set(range(len(args)))  # names a file, cannot print it
-        check_ignored_listing(cmd, whole_line, listing_downstream, command)
+        check_ignored_listing(
+            cmd, whole_line, listing_downstream, command, index in assigned
+        )
         check_read_only_pipeline_stage(commands, index, program, dialect, command)
         # also behind a wrapper (`ionice grep -r`); behind one whose options are not
         # read, from the first search word (round 4, 2026-12-03)
@@ -2895,14 +3199,29 @@ def check_parsed(
             ):
                 if tok and is_secret_path(tok):
                     block_secret(tok, f"command touches a secret file ({tok})")
+                # a relative name is the file it names from here: `.npmrc` in the user
+                # profile (review round 2, 2026-12-03); only a file-like word outside
+                # code (`discipline` in `python -c` text from ~/.claude is no path)
+                full_tok = (
+                    as_path(tok, here)
+                    if tok
+                    and k not in code
+                    and "." in tok
+                    and not tok.startswith("-")
+                    and "/" not in tok
+                    else None
+                )
+                if full_tok and is_secret_path(full_tok):
+                    block_secret(tok, f"command touches a secret file ({full_tok})")
                 # git's `<revision>:<path>` and `-L<range>:<path>` name a file too
                 path = tok.rpartition(":")[2] if program == "git" else ""
                 if path and path != tok and is_secret_path(path):
                     block_secret(path, f"command touches a secret file ({path})")
-        if is_secret_path(cmd.words[0]) if cmd.words else False:
-            block_secret(
-                cmd.words[0], f"command touches a secret file ({cmd.words[0]})"
-            )
+        # the first word too, split like the arguments: after a PowerShell assignment it
+        # can be a value list (`$a, $b = '.env', 'x'` leaves `.env,`; review, 2026-12-03)
+        for tok in re.split(r"[\s'\"<>|;&()=,]+", cmd.words[0] if cmd.words else ""):
+            if tok and is_secret_path(tok):
+                block_secret(tok, f"command touches a secret file ({tok})")
 
         if program == "git":
             sub = git_subcommand(args)
@@ -2996,6 +3315,24 @@ def is_live_config(full: str) -> bool:
     )
 
 
+PROJECT_SETTINGS_REASON = (
+    "this changes {path}: a project's Claude Code settings can add hooks and permissions "
+    "that run in every later session there; the user confirms such a change"
+)
+
+
+def is_project_settings(full: str) -> bool:
+    """ext-adopt A6 (2026-12-03): a project's `.claude/settings.json` or
+    `settings.local.json` (the live ones under ~/.claude have their own rule), also by a
+    Windows alias of the name (`settings.json.`, `settings.json::$DATA`)."""
+    norm = os.path.normpath(windows_path_aliases(full))
+    return (
+        os.path.basename(norm).lower() in LIVE_FILES
+        and os.path.basename(os.path.dirname(norm)).lower() == ".claude"
+        and not is_live_config(full)
+    )
+
+
 def _git_live_writes(command: str, dialect: Dialect, cwd: str) -> list[str]:
     """guard-b15 5: a git command that rewrites the working files of ~/.claude (`checkout
     <ref> -- hooks`, `restore`, `reset --hard`, `stash pop`, `clean`) changes the live
@@ -3046,7 +3383,20 @@ def shell_guarded_writes(command: str, dialect: Dialect, cwd: str) -> list[str]:
         return []
     from shellwrites import write_targets
 
-    targets, _unknown = write_targets(command, dialect, cwd)
+    targets, unknown = write_targets(
+        _without_assignments(command, dialect), dialect, cwd
+    )
+    if unknown:
+        # a write whose target the reader could not tell (`'settings.json::$DATA'` reads as
+        # a variable): a word that, its Windows aliases taken off, names a project's
+        # settings counts as one of the targets (review round 2, 2026-12-03)
+        for raw in re.split(r"[\s'\"<>|;&()]+", command):
+            cand = windows_path_aliases(raw) if raw else ""
+            full = (
+                as_path(cand, cwd) if cand and not re.search(r"[$%`]", cand) else None
+            )
+            if full and is_project_settings(full) and full not in targets:
+                targets.append(full)
     return (
         [
             POLICY_SHELL_REASON.format(path=t)
@@ -3054,6 +3404,11 @@ def shell_guarded_writes(command: str, dialect: Dialect, cwd: str) -> list[str]:
             if os.path.basename(t).lower() == POLICY_FILE
         ]
         + [LIVE_REASON.format(path=t) for t in targets if is_live_config(t)]
+        + [
+            PROJECT_SETTINGS_REASON.format(path=t)
+            for t in targets
+            if is_project_settings(t)
+        ]
         + _git_live_writes(command, dialect, cwd)
     )
 
@@ -3121,13 +3476,20 @@ def main() -> None:
         path = ti.get("file_path") or ti.get("notebook_path") or ""
         if path and is_secret_path(path):
             block_secret(str(path), f"access to secret file {path}")
-        full = as_path(str(path), str(_ctx["cwd"])) if path else None
+        # the file a Windows alias names (`x::$DATA` would otherwise read as a variable)
+        full = (
+            as_path(windows_path_aliases(str(path)), str(_ctx["cwd"])) if path else None
+        )
+        if full and is_secret_path(full):  # `.npmrc` with the session in the profile
+            block_secret(str(path), f"access to secret file {path}")
         if full and in_protected(full):
             block(PROTECTED_REASON.format(path=path))
         if full and tool != "Read" and changes_policy(tool, ti, full):
             ask(POLICY_REASON.format(path=path))
         if full and tool != "Read" and is_live_config(full):
             ask(LIVE_REASON.format(path=path))
+        if full and tool != "Read" and is_project_settings(full):
+            ask(PROJECT_SETTINGS_REASON.format(path=path))
     elif tool in ("Grep", "Glob"):
         # Grep's "pattern" is a regex over content, not a path; only Glob's pattern is a path.
         keys = ("path", "pattern") if tool == "Glob" else ("path", "glob")
