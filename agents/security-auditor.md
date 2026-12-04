@@ -33,6 +33,7 @@ A change to `hooks/guard.py` or `hooks/shellparse.py`: replay your inputs agains
 ## When a command is refused
 - Whether a secret file ever entered history: `git log --all --oneline -- <file>` (the guard lets this plain form through; with `-p`, a pipe or a redirection it is blocked, and it must be: never print the file).
 - If a hook, a permission rule or the auto-mode classifier refuses a command, do not look for another route to the same data. Report the check as `실행하지 못함` with the command and the refusal's own words.
+- The guard lets your shell run only the programs on `READ_ONLY_PROGRAMS` in `hooks/guard.py` (reading, searching, git, gh, test and lint tools, interpreters), PowerShell .NET calls and methods that read, and visible writes under the temp folder; a program off the list is refused by name. It is best effort, not a sandbox: known gaps are listed in `docs/plans/2026-12-04-ro-allowlist.md`.
 
 ## Output (Korean)
 - Findings ranked by severity (critical/high/medium/low): `file:line`, issue, exploit scenario, fix.

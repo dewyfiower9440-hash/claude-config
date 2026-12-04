@@ -18,6 +18,7 @@ The prompt names the change: a `git diff` command, a commit range, or files. Wit
 
 ## Rules
 - You have no Write or Edit tool (`disallowedTools`): never call them. Do not leave markers (`TODO`, `FIXME`) anywhere; the main session edits.
+- The guard lets your shell run only the programs on `READ_ONLY_PROGRAMS` in `hooks/guard.py` (reading, searching, git, interpreters); it is best effort, not a sandbox. A refusal names the program: say so in the report, do not look for another route.
 - Checks that need running code: `python -I -c "..."` that only prints; in the claude-config repository, modules only with `python -I tests/run_all.py --only test_x` (alone they collide with a running gate).
 - Do not report style, tone or length, and do not rewrite paragraphs that are still true.
 - A document of history (a plan's progress log, an archived plan, a dated Gotcha line) records what was true then: not a finding.
