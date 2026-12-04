@@ -199,6 +199,16 @@ def windows_path_aliases(path: str) -> str:
 
 def is_secret_path(path: str) -> bool:
     p = windows_path_aliases(path)
+    # normalising drops a trailing separator and `/.`: `.env/` must still match `\.env$`,
+    # and `~/.ssh/` or `~/.ssh/.` the folder pattern `\.ssh[\\/]`, so the path as written,
+    # the normalised one and the normalised one as a folder are all judged
+    candidates = [path, p]
+    if path.endswith(("/", "\\", "/.", "\\.")):
+        candidates.append(p.rstrip("/") + "/")
+    return any(_secret_candidate(c) for c in candidates)
+
+
+def _secret_candidate(p: str) -> bool:
     if any(re.search(a, p, re.IGNORECASE) for a in SECRET_ALLOW):
         return False
     return any(re.search(s, p, re.IGNORECASE) for s in SECRET_PATH_PATTERNS)

@@ -52,6 +52,26 @@ CASES = [
     ("Bash", {"command": "cat .env | grep x"}, True),
     ("Bash", {"command": "grep token .env; echo done"}, True),
     ("Bash", {"command": "grep -r token ~/.ssh/"}, True),
+    # a trailing separator names the folder: kept through path normalisation, also where
+    # the folder holds no key file the recursive-search rule could see (CI)
+    ("Bash", {"command": "grep -r token C:/nohome/.ssh/"}, True),
+    ("Bash", {"command": "cat C:/nohome/.ssh/"}, True),
+    ("Bash", {"command": "cat C:\\\\nohome\\\\.ssh\\\\"}, True),
+    # ...and a trailing separator on a secret file does not hide it (pathlib and node
+    # resolve `.env/` to the file)
+    ("Bash", {"command": "cat " + ".e" + "nv/"}, True),
+    (
+        "Bash",
+        {
+            "command": "python -c \"from pathlib import Path; print(Path('"
+            + ".e"
+            + "nv/').read_text())\""
+        },
+        True,
+    ),
+    ("Bash", {"command": "cp server" + ".pem/ x"}, True),
+    ("Bash", {"command": "cat C:/nohome/.ssh/."}, True),
+    ("Bash", {"command": "cat ~/.kube/con" + "fig/"}, True),
     ("Bash", {"command": "grep -f .env src"}, True),
     ("Bash", {"command": "findstr token .env.production"}, True),
     ("Bash", {"command": "rg secret -g '*.pem' certs/server.pem"}, True),
