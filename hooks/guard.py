@@ -651,6 +651,14 @@ def message_value_indexes(program: str, args: list[str]) -> set[int]:
     return data
 
 
+PS_HOST_VALUED = {  # powershell.exe / pwsh options that take the next word as a value
+    "-executionpolicy", "-ex", "-ep", "-exec", "-windowstyle", "-w", "-win",
+    "-workingdirectory", "-wd", "-outputformat", "-of", "-o", "-inputformat", "-if",
+    "-in", "-configurationname", "-config", "-version", "-v", "-psconsolefile",
+    "-settingsfile", "-custompipename",
+}  # fmt: skip
+
+
 def nested_scripts(program: str, args: list[str]) -> list[tuple[str, Dialect]]:
     """Command strings another shell will execute: `bash -c X`, `powershell -Command X`, ..."""
     import base64
@@ -661,8 +669,16 @@ def nested_scripts(program: str, args: list[str]) -> list[tuple[str, Dialect]]:
                 return [(args[j + 1], "bash")]
         return []
     if program in PS_HOSTS:
+        skip = -1
         for j, a in enumerate(args):
             low = a.lower()
+            if j == skip:
+                continue
+            # an option's value is no command text: `-ExecutionPolicy Bypass` was read as
+            # the command `Bypass …` and hid what followed (ro-allowlist review, 2026-12-04)
+            if low.split(":")[0] in PS_HOST_VALUED and ":" not in low:
+                skip = j + 1
+                continue
             if low in ("-command", "-c", "-com", "-comm", "-comma", "-comman"):
                 return [(" ".join(args[j + 1 :]), "powershell")]
             if low in ("-encodedcommand", "-enc", "-e", "-ec") and j + 1 < len(args):
@@ -749,6 +765,90 @@ READ_ONLY_AGENTS = {
     "security-auditor",
     "test-runner",
 }
+# ro-allowlist (2026-12-04): what a read-only agent's shell may run, by name after the
+# wrappers. Deny-list spellings drew a new one-step bypass in every review round
+# (`script -qc`, `strace`, `vim -es`, `cmd /c`, `Start-Process`, ...). Writers here are
+# held to the temp folder by check_read_only_writes; interpreters stay (tests, replays,
+# probes are the agents' work), and what their code writes is a recorded limit.
+READ_ONLY_PROGRAMS = {
+    # shell syntax and builtins
+    "for", "do", "done", "while", "until", "if", "then", "else", "elif", "fi", "case",
+    "esac", "in", "function", "select", "time", "{", "}", "[", "[[", "]]", "!", ":",
+    "test", "true", "false", "return", "exit", "break", "continue", "local", "declare",
+    "typeset", "export", "set", "unset", "shift", "read", "wait", "cd", "pushd", "popd",
+    "dirs", "pwd", "echo", "printf", "type", "command", "hash",
+    # reading, searching, text
+    "cat", "head", "tail", "less", "more", "wc", "cut", "sort", "uniq", "tr", "nl", "tac",
+    "rev", "column", "paste", "join", "fold", "fmt", "expand", "od", "xxd", "hexdump",
+    "strings", "file", "stat", "du", "df", "which", "where", "realpath", "readlink",
+    "basename", "dirname", "cygpath", "ls", "dir", "tree", "find", "fd", "grep", "egrep",
+    "fgrep", "rg", "ag", "ack", "findstr", "awk", "gawk", "sed", "diff", "cmp", "comm",
+    "jq", "yq", "sha256sum", "sha1sum", "md5sum", "cksum", "date", "sleep", "seq", "env",
+    "printenv", "id", "whoami", "uname", "hostname", "tasklist", "ps", "nproc",
+    "timeout", "nice", "stdbuf", "xargs",
+    # writers held to the temp folder
+    "mkdir", "rm", "rmdir", "touch", "mktemp", "tee", "cp", "mv",
+    # the agents' tools: tests, linters, replays, probes, data
+    "git", "gh", "python", "python3", "py", "pythonw", "uv", "uvx", "ruff", "pyright",
+    "mypy", "pytest", "node", "bash", "sh", "powershell", "pwsh", "curl", "wget",
+    "perl", "black", "prettier", "pnpm", "npx", "sqlite3",
+    # `kill -0` checks a process; ends_processes refuses the rest
+    "kill",
+    # PowerShell syntax
+    "try", "catch", "finally", "foreach", "elseif", "switch", "filter", "param", "begin",
+    "process", "end", "throw",
+    # PowerShell cmdlets that read, format or compute (and their aliases)
+    "get-content", "gc", "get-childitem", "gci", "get-item", "gi", "get-itemproperty",
+    "gp", "get-itempropertyvalue", "test-path", "resolve-path", "rvpa", "split-path",
+    "join-path", "convert-path", "select-object", "where-object", "?",
+    "foreach-object", "%", "sort-object", "group-object", "group", "measure-object",
+    "measure", "compare-object", "compare", "format-table", "ft", "format-list", "fl",
+    "format-wide", "fw", "out-string", "out-null", "out-host", "write-output", "write",
+    "write-host", "write-error", "write-warning", "write-verbose", "write-information",
+    "select-string", "sls", "convertfrom-json", "convertto-json", "convertfrom-csv",
+    "convertto-csv", "import-csv", "get-filehash", "get-date", "get-command", "gcm",
+    "get-process", "gps", "get-ciminstance", "get-service", "gsv", "get-location", "gl",
+    "set-location", "sl", "chdir", "push-location", "pop-location", "get-variable", "gv",
+    "get-member", "gm", "get-help", "get-module", "get-psdrive", "get-acl",
+    "get-random", "get-unique", "measure-command", "start-sleep", "set-strictmode",
+    "invoke-pester", "invoke-scriptanalyzer", "import-module", "ipmo", "new-object",
+    "find-module", "get-scheduledtask", "get-scheduledtaskinfo", "export-scheduledtask",
+    # read forms only, see check_read_only_pipeline_stage
+    "schtasks", "icacls",
+    # PowerShell writers held to the temp folder
+    "set-content", "sc", "add-content", "ac", "out-file", "new-item", "ni",
+    "remove-item", "ri", "del", "erase", "copy-item", "cpi", "copy", "move-item", "mi",
+    "move", "tee-object", "md", "new-temporaryfile",
+}  # fmt: skip
+# PowerShell .NET calls (`[type]::Method(...)`, `New-Object type`): the types a read-only
+# agent may use. For the file system and the environment only reading methods.
+DOTNET_READ_TYPES = {
+    "io.path", "math", "string", "char", "int", "int32", "int64", "long", "double",
+    "decimal", "bool", "boolean", "byte", "datetime", "datetimeoffset", "timespan",
+    "convert", "bitconverter", "guid", "uri", "version", "text.encoding",
+    "text.utf8encoding", "text.stringbuilder", "text.regularexpressions.regex", "regex",
+    "linq.enumerable", "array", "collections.arraylist", "collections.hashtable",
+    "globalization.cultureinfo", "security.cryptography.sha256",
+    "diagnostics.stopwatch",
+    "io.file", "io.directory", "environment",
+}  # fmt: skip
+DOTNET_READ_ONLY_TYPES = {"io.file", "io.directory", "environment"}
+ICACLS_CHANGES = {
+    "grant", "grant:r", "deny", "remove", "remove:g", "remove:d", "reset", "setowner",
+    "setintegritylevel", "restore", "save", "inheritance:e", "inheritance:d",
+    "inheritance:r", "substitute",
+}  # fmt: skip
+PNPM_CHANGES = {
+    "add", "install", "i", "update", "up", "upgrade", "remove", "rm", "uninstall", "un",
+    "link", "unlink", "import", "create", "publish", "prune", "patch",
+    "patch-commit", "rebuild", "store",
+}  # fmt: skip
+DOTNET_READ_METHODS = re.compile(
+    r"(read|get|exists|enumerate|openread|opentext|newline|machinename|username"
+    r"|currentdirectory|osversion|processorcount|tickcount|is64bit)",
+    re.IGNORECASE,
+)
+DOTNET_CALL = re.compile(r"\[([A-Za-z_][\w.`\[\], ]*)\]\s*::\s*([A-Za-z_]\w*)")
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 READ_ONLY_REASON = (
     "the read-only subagent ({agent}) may not {what}; say so in your report and leave it "
@@ -792,6 +892,94 @@ GIT_READ_FORMS = {  # subcommands that write unless used in one of these read fo
 def read_only_agent() -> str | None:
     agent = _ctx["agent"]
     return agent if agent in READ_ONLY_AGENTS else None
+
+
+def _dotnet_type(name: str) -> str:
+    t = re.sub(r"\s+", "", name).lower()
+    return t.removeprefix("system.")
+
+
+def _runs_as_command(lead: list[str], dialect: Dialect, line: str) -> bool:
+    """Whether a PowerShell statement's first word is a command name. The parser drops
+    quotes and parentheses, so a string value (`catch { 'none' }`) or a method argument
+    (`::ReadAllText('a.txt')`) reaches the rules as a statement of its own; in the raw
+    line a command stands unquoted at the start of a statement or after `&`/`.`. A
+    quoted string at that place is a value in PowerShell, not a call."""
+    if dialect != "powershell" or not lead or not line:
+        return True
+    head = re.escape(lead[0])
+    return bool(
+        re.search(
+            r"(?:^|[;|{}(\n]|&&|\|\|)\s*(?:[&.]\s*['\"]?)?" + head + r"(?![\w'\"-])",
+            line,
+            re.IGNORECASE,
+        )
+        or re.search(r"[&.]\s*['\"]" + head + r"['\"]", line, re.IGNORECASE)
+    )
+
+
+PS_EXPRESSION_REFUSED = re.compile(
+    r"\$executioncontext|-as\s*\[|\[\s*(?:type|wmiclass|wmi|adsi|activator)\s*\]"
+    r"|\$[\w:]+\s*::|\.\s*getmethods?\s*\(|\.\s*invoke\w*\s*\(",
+    re.IGNORECASE,
+)
+# `&(…)`, `.(…)`: a computed command name; `$o.(…)`: a computed member
+PS_COMPUTED_CALL = re.compile(
+    r"(?:^|[;|{}(=\n]|&&|\|\|)\s*(?:return\s+)?[&.]\s*\(|[\w)\]]\s*\.\s*\(",
+    re.IGNORECASE,
+)
+PS_READ_METHOD = re.compile(
+    r"(?:get|read|to|trim|pad|starts|ends|index|lastindex|contains|is|has)\w*"
+    r"|split|replace|substring|join|equals|compareto|format|add|where|foreach|match"
+    r"|matches|reverse|insert|normalize|close|dispose|clone|count",
+    re.IGNORECASE,
+)
+PS_MEMBER_WRITES = {
+    "delete", "kill", "stop", "start", "moveto", "copyto", "setaccesscontrol",
+    "encrypt", "decrypt", "create", "createsubdirectory", "appendtext", "createtext",
+    "openwrite", "open", "invoke", "close", "refresh", "replace",
+}  # fmt: skip
+
+
+def ps_expression_refused(line: str) -> str | None:
+    """What a read-only agent's PowerShell line does beyond calling listed commands:
+    computed calls, reflection, and methods that are not reading ones (review round 1,
+    2026-12-04: `&('cm'+'d')`, `([type]'scriptblock')::Create`, `(Get-Item x).Delete()`,
+    `| % Kill`). Single-quoted strings, here-strings and double-quoted strings without a
+    subexpression are text, not code."""
+    text = re.sub(r"@'.*?'@|@\".*?\"@", "''", line, flags=re.DOTALL)
+    text = re.sub(r"'(?:[^']|'')*'", "''", text)
+    text = re.sub(r"\"(?:[^\"`$]|`.|\$(?!\())*\"", '""', text)
+    m = PS_EXPRESSION_REFUSED.search(text) or PS_COMPUTED_CALL.search(text)
+    if m:
+        return f"use `{m.group(0).strip()}`"
+    # `New-Object System.Text.UTF8Encoding($false)`: the type name before the constructor
+    # arguments is no method call; the new-object rule judges the type itself
+    text = re.sub(r"(?i)\bnew-object\s+(?:-typename\s+)?[\w.]+", "new-object T", text)
+    for m in re.finditer(r"(?<!:)\.\s*([A-Za-z_]\w*)\s*\(", text):
+        if not PS_READ_METHOD.fullmatch(m.group(1)):
+            return f"call the method {m.group(1)}()"
+    for m in re.finditer(
+        r"(?:^|\|)\s*(?:%|foreach-object|foreach)\s+(?:-membername\s+)?([A-Za-z_]\w*)",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    ):
+        if m.group(1).lower() in PS_MEMBER_WRITES:
+            return f"call the method {m.group(1)} on each item"
+    return None
+
+
+def dotnet_call_refused(text: str) -> str | None:
+    """The first `[type]::member` in PowerShell text that a read-only agent may not use."""
+    for m in DOTNET_CALL.finditer(text):
+        t, member = _dotnet_type(m.group(1)), m.group(2)
+        if t.startswith("collections.") or t.endswith("[]"):
+            continue  # typed lists and arrays: `[Collections.Generic.List[string]]::new()`
+        if t not in DOTNET_READ_TYPES:
+            return f"[{m.group(1)}]::{member}"
+        if t in DOTNET_READ_ONLY_TYPES and not DOTNET_READ_METHODS.match(member):
+            return f"[{m.group(1)}]::{member}"
+    return None
 
 
 def ends_processes(program: str, args: list[str], dialect: Dialect = "bash") -> bool:
@@ -2533,6 +2721,12 @@ def check_read_only_pipeline_stage(
     words = list(cmd.words)
     called = False
     if dialect == "powershell":
+        refused = dotnet_call_refused(" ".join(words))
+        if refused:
+            refuse(f"call {refused}")
+        refused = ps_expression_refused(line)
+        if refused:
+            refuse(refused)
         words = _without_assignment(words)
         if not words:
             return  # `$env:X='y'`: a value is set, nothing runs
@@ -2564,6 +2758,48 @@ def check_read_only_pipeline_stage(
         refuse("run a program named by a variable or a substitution")
     if name in COMMAND_RUNNERS or program in COMMAND_RUNNERS:
         refuse(f"run a command through `{name}`")
+    if dialect == "bash" and lead and "{" in lead[0]:
+        # brace expansion makes the name: `{cmd,} /c x` runs cmd (review round 1)
+        refuse("run a program whose name a brace expansion makes")
+    # a parser fragment is no program: `( … ) 2>&1` leaves `2`, `[byte[]](0xEF,0xBB)`
+    # leaves `0xef,0xbb` (ro-allowlist step 2: 6 of 37 closed calls); a path or an .exe
+    # is a program whatever its name (`Temp/7.exe`, review round 1)
+    fragment = (
+        bool(lead)
+        and not re.search(r"[\\/]|\.exe$", lead[0], re.IGNORECASE)
+        and (
+            (dialect == "powershell" and "," in name)
+            or bool(re.fullmatch(r"0x[0-9a-f]+|\d+(\.\d+)?", name))
+        )
+    )
+    if (
+        name
+        and name not in READ_ONLY_PROGRAMS
+        and not fragment
+        # a script file is the interpreters' recorded limit (`python x.py` runs too)
+        and not lead[0].lower().endswith((".ps1", ".sh", ".py"))
+        and _runs_as_command(lead, dialect, line)
+    ):
+        refuse(f"run `{name}` (not on READ_ONLY_PROGRAMS in hooks/guard.py)")
+    if name == "schtasks" and not any(a.lower() in ("/query", "-query") for a in rest):
+        refuse("change a scheduled task (only `schtasks /query`)")
+    if name == "icacls" and any(a.lower().lstrip("/-") in ICACLS_CHANGES for a in rest):
+        refuse("change permissions with icacls")
+    if name == "new-object":
+        kind = next((a for a in rest if not a.startswith("-")), "")
+        if any(a.lower().startswith("-com") for a in rest) or (
+            _dotnet_type(kind.strip("'\"")) not in DOTNET_READ_TYPES
+            and not _dotnet_type(kind.strip("'\"")).startswith("collections.")
+        ):
+            refuse(f"create a `{kind or 'COM'}` object")
+    if name == "sqlite3" and not any(
+        a.lower() in ("-readonly", "-version", "--version") for a in rest
+    ):
+        refuse("open a database without `-readonly`")
+    if name == "pnpm":
+        sub = next((a.lower() for a in rest if not a.startswith("-")), "")
+        if sub in PNPM_CHANGES:
+            refuse(f"change the project's packages (`pnpm {sub}`)")
     if name in ("source", ".") and rest[:1] and is_stdin_name(rest[0]):
         refuse(f"run `{name}` on what stdin sends")
     prev = index - 1

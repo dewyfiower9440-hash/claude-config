@@ -607,6 +607,210 @@ for label, (tool, ti), agent, cwd, want in M_CASES:
         got,
         "" if ok else f"(want {want})",
     )
+# ---- ro-allowlist (2026-12-04): a read-only agent's shell runs only programs on the
+# read-only list; deny-list spellings drew a new one-step bypass in every review round.
+RO_LIST_CASES: list[tuple[tuple[str, dict], str | None, str]] = [
+    # programs off the list, each a bypass a review found
+    (sh("script -qc 'git status' /dev/null"), REVIEWER, "deny"),
+    (sh("strace ls"), REVIEWER, "deny"),
+    (sh("vim -es -c 'w x' f"), AUDITOR, "deny"),
+    (sh("mintty"), RUNNER, "deny"),
+    (sh("rgrep x ."), VERIFIER, "deny"),
+    (sh("tar xf a.tar"), REVIEWER, "deny"),
+    (sh("timeout 5 sqlite3 a.db 'drop table t'"), REVIEWER, "deny"),
+    (ps("Start-Process notepad"), REVIEWER, "deny"),
+    (ps("cmd /c $c"), REVIEWER, "deny"),
+    (ps("cmd /c dir"), REVIEWER, "deny"),
+    (ps("Invoke-Command -ScriptBlock { 1 }"), REVIEWER, "deny"),
+    (ps("[scriptblock]::Create('Remove-Item zz').Invoke()"), REVIEWER, "deny"),
+    (ps("[System.IO.File]::WriteAllText('x.txt', 'y')"), REVIEWER, "deny"),
+    (ps("$s = [ScriptBlock]::Create('Remove-Item zz'); & $s"), REVIEWER, "deny"),
+    (ps("[Environment]::SetEnvironmentVariable('X', 'y', 'User')"), REVIEWER, "deny"),
+    (ps("$x = [IO.File]::Delete('a.txt')"), REVIEWER, "deny"),
+    (ps("$o = New-Object -ComObject WScript.Shell; $o.Run('x')"), REVIEWER, "deny"),
+    (ps("& 'cmd' /c dir"), REVIEWER, "deny"),
+    (sh("pnpm install"), RUNNER, "deny"),
+    (sh("pnpm add left-pad"), RUNNER, "deny"),
+    (ps("$e = New-Object System.Text.UTF8Encoding $false"), REVIEWER, "allow"),
+    # constructor arguments in parentheses are not a method call (replay 2026-12-04)
+    (ps("$e = New-Object System.Text.UTF8Encoding($false)"), REVIEWER, "allow"),
+    (
+        ps("$e = New-Object -TypeName System.Text.UTF8Encoding($false)"),
+        REVIEWER,
+        "allow",
+    ),
+    (ps("New-Object -ComObject WScript.Shell"), REVIEWER, "deny"),
+    (ps("(New-Object System.IO.FileInfo('a')).Delete()"), REVIEWER, "deny"),
+    (sh("pnpm test"), RUNNER, "allow"),
+    (sh("sqlite3 -readonly a.db 'select count(*) from t'"), VERIFIER, "allow"),
+    (sh("sqlite3 a.db 'select count(*) from t'"), VERIFIER, "deny"),
+    (sh("sqlite3 -version"), REVIEWER, "allow"),
+    # step 2 (measured on 4,802 agent calls): parser fragments are no programs, read
+    # forms of the scheduler and ACL tools stay, their changing forms do not
+    (sh("cd /c/dev/p && (uv run pytest -q; echo x) 2>&1 | tail -4"), RUNNER, "allow"),
+    (ps("$b = [byte[]](0xEF,0xBB,0xBF) + $a; $b.Length"), REVIEWER, "allow"),
+    (
+        ps("powershell -NoProfile -File C:/Users/x/AppData/Local/Temp/a.ps1 -WhatIf"),
+        REVIEWER,
+        "allow",
+    ),
+    (ps("$sw = [Diagnostics.Stopwatch]::StartNew(); $sw.Elapsed"), RUNNER, "allow"),
+    (ps("schtasks /Query /FO LIST /V | Select-String x"), REVIEWER, "allow"),
+    (ps("schtasks /Create /TN x /TR y /SC ONCE /ST 00:00"), REVIEWER, "deny"),
+    (sh("icacls 'C:\\dev' 2>&1 | head -12"), AUDITOR, "allow"),
+    (sh("icacls C:/dev/x /grant Everyone:F"), AUDITOR, "deny"),
+    (ps("Get-ScheduledTask -TaskName x | Select-Object State"), REVIEWER, "allow"),
+    (sh("split -l 90 a.jsonl part_"), REVIEWER, "deny"),
+    # a PowerShell host's option values are no command text (`-ExecutionPolicy Bypass`)
+    (
+        sh("powershell -NoProfile -ExecutionPolicy Bypass -File C:/x/Temp/a.ps1"),
+        AUDITOR,
+        "allow",
+    ),
+    (sh("powershell -ep Bypass Set-Content C:/dev/x.txt y"), REVIEWER, "deny"),
+    (sh("pwsh -WindowStyle Hidden -wd C:/dev Start-Process x"), REVIEWER, "deny"),
+    # review round 1 (2026-12-04): one-step ways around the list
+    (ps(".('cmd') /c calc"), REVIEWER, "deny"),
+    (ps("&('cmd') /c calc"), REVIEWER, "deny"),
+    (ps("& ('cm'+'d') /c calc"), AUDITOR, "deny"),
+    (ps("& (gcm taskkill) /im notepad.exe /f"), AUDITOR, "deny"),
+    (ps("function T { return taskkill /im x.exe /f }; T"), AUDITOR, "deny"),
+    (sh("{cmd,/c,calc}"), REVIEWER, "deny"),
+    (sh("{cmd,} /c calc"), REVIEWER, "deny"),
+    (ps("([type]'scriptblock')::Create('whoami').Invoke()"), REVIEWER, "deny"),
+    (ps("$ExecutionContext.InvokeCommand.InvokeScript('whoami')"), REVIEWER, "deny"),
+    (
+        ps("('System.IO.File' -as [type])::WriteAllText('C:/dev/p/x.txt','y')"),
+        REVIEWER,
+        "deny",
+    ),
+    (
+        ps("$t = [System.IO.File]; $t::WriteAllText('C:/dev/p/CLAUDE.md','y')"),
+        REVIEWER,
+        "deny",
+    ),
+    (
+        ps("[IO.File].GetMethod('Delete').Invoke($null, @('C:/dev/p/a'))"),
+        AUDITOR,
+        "deny",
+    ),
+    (ps("(Get-Item C:/dev/p/CLAUDE.md).Delete()"), REVIEWER, "deny"),
+    (ps("Get-Item C:/dev/p/CLAUDE.md | % Delete"), REVIEWER, "deny"),
+    (ps("Get-ChildItem C:/dev/p | ForEach-Object { $_.Delete() }"), REVIEWER, "deny"),
+    (ps("(Get-Process notepad).Kill()"), AUDITOR, "deny"),
+    (ps("(Get-Service Spooler).Stop()"), AUDITOR, "deny"),
+    # ...while reading methods and plain strings stay
+    (
+        ps('$s = (Get-Content a.txt -Raw); $s.Split("`n").Count; $s.ToUpper().Trim()'),
+        REVIEWER,
+        "allow",
+    ),
+    (
+        ps("Get-ChildItem *.py | ForEach-Object { $_.Name.Replace('.py', '') }"),
+        REVIEWER,
+        "allow",
+    ),
+    (ps("$src = @'\nimport os\nos.remove('x')\n'@; $src.Length"), REVIEWER, "allow"),
+    (ps("$h = @{}; $h.Add('a', 1); $h.ContainsKey('a')"), REVIEWER, "allow"),
+    (ps("Get-ChildItem | % Name"), REVIEWER, "allow"),
+    # the agents' everyday calls stay allowed
+    (sh("cd /c/dev && grep -n y z.py | head -5"), REVIEWER, "allow"),
+    (sh("git log --oneline -5 && git diff --stat"), REVIEWER, "allow"),
+    (sh("python -I tests/run_all.py --only test_guard"), RUNNER, "allow"),
+    (sh("timeout 120 uv run pytest -q < /dev/null"), RUNNER, "allow"),
+    (sh("sed -n '1,20p' a.py | cut -c1-80 | sort | uniq -c"), AUDITOR, "allow"),
+    (sh("bash -c 'grep x y.txt'"), REVIEWER, "allow"),
+    (sh("for f in a b; do wc -l $f.py; done"), REVIEWER, "allow"),
+    (sh("ls -la; echo done; printf 'x\\n'"), VERIFIER, "allow"),
+    (sh("find . -name '*.py' | xargs grep -n foo"), REVIEWER, "allow"),
+    (ps("Get-Content a.txt | Select-Object -First 5"), REVIEWER, "allow"),
+    (ps("$x = Get-ChildItem -Recurse -Filter *.py; $x.Count"), REVIEWER, "allow"),
+    (ps("[System.IO.Path]::GetTempPath()"), REVIEWER, "allow"),
+    (ps("$t = [IO.File]::ReadAllText('a.txt'); $t.Length"), REVIEWER, "allow"),
+    (
+        ps("try { Get-Item a.txt -ErrorAction Stop } catch { 'none' }"),
+        REVIEWER,
+        "allow",
+    ),
+    (ps("foreach ($n in 1..3) { if ($n -eq 2) { $n } }"), REVIEWER, "allow"),
+    # the main session is not judged by the list
+    (sh("tar xf a.tar"), None, "allow"),
+    (ps("[System.IO.Path]::GetTempPath()"), None, "allow"),
+    # a write whose target is unknown counts every word of the line as a target, a project's
+    # settings read beside it too: narrowing that drew a new settings-write bypass in each of
+    # three reviews, so it was reverted (ro-revert-settings, 2026-12-04)
+    (sh("cat .claude/settings.json > $out"), None, "ask"),
+    (ps("Get-Content .claude/settings.json | Out-File $o"), None, "ask"),
+    (sh("grep -n hooks .claude/settings.local.json > $o"), None, "ask"),
+    (ps("Set-Content '.claude/settings.json::$DATA' x"), None, "ask"),
+    (sh("cp x .claude/settings.json && cat $y > $z"), None, "ask"),
+    # review round 1: a reader on the line must not hide a write of the same file
+    (
+        sh('cat .claude/settings.json; cat evil.json > "$d".claude/settings.json'),
+        None,
+        "ask",
+    ),
+    (
+        sh('cat .claude/settings.json; cat e.json >| "$d".claude/settings.json'),
+        None,
+        "ask",
+    ),
+    (
+        sh('grep -c x .claude/settings.json; cp e.json "$d".claude/settings.json'),
+        None,
+        "ask",
+    ),
+    (
+        sh("cat .claude/settings.json > $o; sort -o'.claude/settings.json' x"),
+        None,
+        "ask",
+    ),
+    # the reader's word spelled with quotes (review round 2, 2026-12-04)
+    (
+        sh("cat .claude/settings.js''on > $o; sort -o .claude/settings.json x"),
+        None,
+        "ask",
+    ),
+    (
+        sh('cat .claude/settings.j""son > $o; cp e .claude/settings.json'),
+        None,
+        "ask",
+    ),
+    # HEAD too: the raw split on quotes leaves no settings name, and the line only reads it
+    (sh("cat .claude/settings.js''on > $o"), None, "allow"),
+    # re-review: a quoted reader and a glued write target (2026-12-04)
+    (
+        sh("cat .claude/settings.js''on > $o; sort -o'.claude/settings.json' x"),
+        None,
+        "ask",
+    ),
+    (
+        sh("cat .claude/settings.js''on > $o; cp e '$d'.claude/settings.json"),
+        None,
+        "ask",
+    ),
+    (
+        ps(
+            "gc '.claude/settings.json::$DATA'; Set-Content -Path:'.claude/settings.json::$DATA' -Value x"
+        ),
+        None,
+        "ask",
+    ),
+]
+for (tool, ti), agent, want in RO_LIST_CASES:
+    got = answer(tool, ti, agent, ELSEWHERE)
+    ok = got == want
+    fails += not ok
+    print(
+        ("OK  " if ok else "FAIL"),
+        "RO-LIST",
+        agent or "main",
+        tool,
+        ti,
+        "->",
+        got,
+        "" if ok else f"(want {want})",
+    )
 # ---- devenv-final 11b: a change of a CLAUDE.md's `## Verification` section (the gate that
 # decides what counts as verified) is the user's to confirm, by whatever tool.
 POLICY_DIR = Path(tempfile.mkdtemp(prefix="guard-policy-"))
