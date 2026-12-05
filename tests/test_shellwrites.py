@@ -109,6 +109,13 @@ for name, command, dialect, want in (
         ([f"{P}/d1", f"{P}/f2", f"{P}/n1"], 0),
     ),
     ("W-T3 dd of=", "dd if=a of=b bs=1", "bash", ([f"{P}/b"], 0)),
+    ("W-T3 sort -o", "sort -o out x", "bash", ([f"{P}/out"], 0)),
+    ("W-T3 sort -o glued", "sort -oout x", "bash", ([f"{P}/out"], 0)),
+    ("W-T3 sort --output=", "sort --output=out x", "bash", ([f"{P}/out"], 0)),
+    ("W-T3 sort --output", "sort -r --output out x", "bash", ([f"{P}/out"], 0)),
+    ("W-T3 sort --out= abbreviated", "sort --out=out x", "bash", ([f"{P}/out"], 0)),
+    ("W-T3 sort --outp abbreviated", "sort --outp out x", "bash", ([f"{P}/out"], 0)),
+    ("W-T3 sort without -o only reads", "sort -r x", "bash", ([], 0)),
     ("W-T3 truncate -s", "truncate -s 0 big.log", "bash", ([f"{P}/big.log"], 0)),
     ("W-T3 behind a wrapper", "sudo env X=1 tee out", "bash", ([f"{P}/out"], 0)),
     (
@@ -155,6 +162,10 @@ for name, command, dialect, want in (
         "powershell",
         ([f"{P}/A.TXT"], 0),
     ),
+    # ro-ps-settings review round 2: `sc` is Set-Content in Windows PowerShell 5.1
+    ("W-T4 sc is Set-Content", "sc a.txt x", "powershell", ([f"{P}/a.txt"], 0)),
+    ("W-T4 sc in bash is no cmdlet", "sc query x", "bash", ([], 0)),
+    ("W-T3 sort -t takes a value", "sort -to -k2 a.txt", "bash", ([], 0)),
     ("W-T5 after cd", "cd sub && echo x > f", "bash", ([f"{P}/sub/f"], 0)),
     (
         "W-T5 Git Bash drive path",

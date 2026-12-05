@@ -930,15 +930,242 @@ PS_COMPUTED_CALL = re.compile(
 )
 PS_READ_METHOD = re.compile(
     r"(?:get|read|to|trim|pad|starts|ends|index|lastindex|contains|is|has)\w*"
-    r"|split|replace|substring|join|equals|compareto|format|add|where|foreach|match"
+    r"|split|substring|join|equals|compareto|format|add|where|foreach|match"
     r"|matches|reverse|insert|normalize|close|dispose|clone|count",
     re.IGNORECASE,
 )
-PS_MEMBER_WRITES = {
-    "delete", "kill", "stop", "start", "moveto", "copyto", "setaccesscontrol",
-    "encrypt", "decrypt", "create", "createsubdirectory", "appendtext", "createtext",
-    "openwrite", "open", "invoke", "close", "refresh", "replace",
+# `.Replace(` reads only on a string: FileInfo.Replace(dest, backup) replaces one file by
+# another (ro-ps-settings, 2026-12-05). A string is a literal, `(Get-Content …)`, a
+# string property or the result of a string method.
+PS_STRING_MEMBERS = {
+    "name", "fullname", "basename", "extension", "directoryname", "line",
+    "processname", "displayname", "filename",
+    "trim", "trimstart", "trimend", "tolower", "toupper", "tostring", "substring",
+    "replace", "padleft", "padright", "normalize", "join", "format",
 }  # fmt: skip
+# What `% Member` / `ForEach-Object -MemberName` may name: reading methods and properties
+# (an allow-list: the deny-list missed `Pause`, `CloseMainWindow`)
+PS_READ_PROPERTIES = {
+    "name", "fullname", "basename", "extension", "directoryname", "directory", "length",
+    "count", "lastwritetime", "lastwritetimeutc", "creationtime", "lastaccesstime",
+    "mode", "attributes", "exists", "id", "processname", "path", "value", "key", "keys",
+    "values", "line", "linenumber", "filename", "status", "displayname", "starttime",
+    "version", "hash", "algorithm", "source", "definition", "parent", "root", "pspath",
+    "pschildname", "psparentpath", "commandtype", "modulename", "workingset", "cpu",
+    "handles", "servicename", "starttype", "taskname", "taskpath", "state",
+    # Measure-Object, Group-Object, error records (review round 2)
+    "sum", "average", "maximum", "minimum", "lines", "words", "characters", "group",
+    "message",
+}  # fmt: skip
+# Common parameters that take a value: the word after them is that value, not a member
+PS_FOREACH_VALUED = {
+    "erroraction", "warningaction", "informationaction", "errorvariable",
+    "warningvariable", "informationvariable", "outvariable", "outbuffer",
+    "pipelinevariable",
+}  # fmt: skip
+PS_FOREACH_VALUED_ALIASES = {"ea", "wa", "infa", "ev", "wv", "iv", "ov", "ob", "pv"}
+# ForEach-Object parameters (by prefix); a value in parentheses or a script block leaves
+# no word behind, so no parameter is taken to consume the word after it
+PS_FOREACH_PARAMS = (
+    "membername", "inputobject", "argumentlist", "begin", "process", "end",
+    "remainingscripts", "verbose", "debug", "whatif", "confirm", "erroraction",
+    "warningaction", "informationaction", "errorvariable", "warningvariable",
+    "informationvariable", "outvariable", "outbuffer", "pipelinevariable",
+)  # fmt: skip
+
+
+def ps_read_member(name: str) -> bool:
+    return bool(PS_READ_METHOD.fullmatch(name)) or name.lower() in PS_READ_PROPERTIES
+
+
+def foreach_member_refused(args: list[str]) -> str | None:
+    """ForEach-Object's member form names a method to call on each item (`% Delete`,
+    `% 'Delete'`, `-Mem Delete`, `-MemberName:Delete`, `-InputObject (x) -MemberName
+    Delete`). The parser has taken quotes and backticks off and left no word for a script
+    block or a parenthesised value, so every word left is judged: a name must be a
+    reading member, a variable is refused (it can hold any name), a literal passes."""
+    skip = False
+    for a in args:
+        if skip:  # the value of `-ErrorAction`, `-OutVariable`, ... (review round 2)
+            skip = False
+            continue
+        word = a
+        if a.startswith("-") and len(a) > 1:
+            name, _, glued = a[1:].partition(":")
+            n = name.lower()
+            matching = [p for p in PS_FOREACH_PARAMS if p.startswith(n)]
+            if not matching and n not in PS_FOREACH_VALUED_ALIASES:
+                return f"pass `{a}` to ForEach-Object"
+            if not glued:
+                skip = n in PS_FOREACH_VALUED_ALIASES or bool(
+                    matching and set(matching) <= PS_FOREACH_VALUED
+                )
+                continue
+            if n in PS_FOREACH_VALUED_ALIASES or set(matching) <= PS_FOREACH_VALUED:
+                continue
+            word = glued
+        if word.startswith(("$", "@")):
+            return f"call a member named by `{word}` on each item"
+        if re.search(r"[*?\[\]]", word):  # a wildcard name: `% Del*`, `% [D]elete`
+            return f"call the members matching `{word}` on each item"
+        # a dotted name (`Delete.x`) is judged by each of its parts (review round 1)
+        if re.fullmatch(r"[A-Za-z_][\w.]*", word) and not all(
+            ps_read_member(part) for part in word.split(".") if part
+        ):
+            return f"call the method {word} on each item"
+    return None
+
+
+def new_object_type(args: list[str]) -> str | None:
+    """The type New-Object creates, read the way PowerShell binds it (ro-ps-settings,
+    2026-12-05: the first word without a dash was taken, so `-ArgumentList Math
+    -TypeName IO.StreamWriter` read as Math). None: a COM object, an unknown parameter,
+    or no type."""
+    typename: str | None = None
+    positional: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("-") and len(a) > 1:
+            name, _, glued = a[1:].partition(":")
+            n = name.lower()
+            if "comobject".startswith(n):
+                return None
+            if "typename".startswith(n):
+                if glued:
+                    typename = glued
+                elif i + 1 < len(args):
+                    typename = args[i + 1]
+                    i += 1
+            elif "argumentlist".startswith(n) or "property".startswith(n):
+                if not glued and i + 1 < len(args) and not args[i + 1].startswith("-"):
+                    i += 1  # its value (a word left by the parser)
+            elif "strict".startswith(n):
+                pass
+            else:
+                return None
+        else:
+            positional.append(a)
+        i += 1
+    if typename is not None:
+        return typename
+    return positional[0] if positional else None
+
+
+def _replace_on_string(text: str, dot: int) -> bool:
+    """Whether the `.Replace(` whose dot is at `dot` (in text with strings blanked) is
+    called on a string."""
+    before = text[:dot].rstrip()
+    # a property can be anything on a line that builds objects: `select @{n='Name';
+    # e={$_}}`, Add-Member, [pscustomobject] (review round 1, 2026-12-05)
+    computed = bool(
+        re.search(r"@\{|add-member|pscustomobject|psobject", text, re.IGNORECASE)
+    )
+    if before.endswith(("''", '""')):
+        return True
+    if before.endswith(")"):
+        depth, i = 0, len(before) - 1
+        while i >= 0:
+            depth += {")": 1, "(": -1}.get(before[i], 0)
+            if depth == 0:
+                break
+            i -= 1
+        inner = before[i + 1 : -1].strip().lower()
+        # one Get-Content alone: `(gc a | gi)`, `(gc a; gi b)` are files (review round 1)
+        if re.match(r"(?:get-content|gc|cat|type)\b", inner) and not re.search(
+            r"[|;&\n]", inner
+        ):
+            return True
+        m = re.search(r"\.\s*([A-Za-z_]\w*)\s*$", before[:i])
+        return bool(m and m.group(1).lower() in PS_STRING_MEMBERS and not computed)
+    m = re.search(r"\.\s*([A-Za-z_]\w*)$", before)
+    return bool(m and m.group(1).lower() in PS_STRING_MEMBERS and not computed)
+
+
+# What a cast may convert a value to: a cast to a type with a constructor taking the value
+# builds one (`[IO.StreamWriter]'x.txt'` creates the file; review round 1, 2026-12-05)
+PS_CAST_TYPES = DOTNET_READ_TYPES - DOTNET_READ_ONLY_TYPES | {
+    "pscustomobject", "psobject", "ordered", "void", "object", "xml", "hashtable",
+    "string[]", "int[]", "char[]", "byte[]", "object[]", "io.fileinfo",
+    "io.directoryinfo", "float", "single", "uint32", "uint64", "int16", "sbyte",
+    "bigint", "numerics.biginteger", "net.ipaddress", "mailaddress", "switch", "type",
+    "ref", "ipaddress", "cultureinfo", "short", "ushort", "ulong", "uint",
+    "text.regularexpressions.regexoptions", "consolecolor", "stringcomparison",
+}  # fmt: skip
+# A value the parser leaves no word for: a parenthesised or subexpression value, an
+# array or hashtable literal, a script block, a cast
+_PS_NON_WORD = r"(?:[(@\[{]|\$\()"
+
+
+def _ps_foreach_stage_refused(text: str) -> str | None:
+    """A ForEach-Object stage whose member name is not a plain word (review round 1,
+    2026-12-05: `% ('Delete')`, `% "Del$()ete"`, `ForEach-Object ('MoveTo') (x)`): outside
+    its script blocks, the stage may hold no parenthesised value, subexpression, array,
+    splat or wildcard. `text` has its plain strings blanked."""
+    for m in re.finditer(
+        r"(?:^|[|;{])\s*(?:%|foreach-object)(?=\s|$)|\|\s*foreach(?=\s|$)",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    ):
+        braces, j = 0, m.end()
+        while j < len(text):
+            c = text[j]
+            if c == "{":
+                braces += 1
+            elif c == "}":
+                if braces == 0:
+                    break  # the end of a script block around the stage
+                braces -= 1
+            elif braces == 0:
+                # `)`: the end of the parentheses around the stage, `(gci | % Name)`;
+                # one the stage opened is refused at its `(` (review round 2)
+                if c in "|;\n)":
+                    break
+                if c in "()@$[]*?" and not (c == "$" and text[j + 1 : j + 2].isalpha()):
+                    return "name the member ForEach-Object calls with an expression"
+            j += 1
+    return None
+
+
+def _ps_values_refused(text: str) -> str | None:
+    """New-Object values and casts the word rules cannot see (review round 1,
+    2026-12-05). `text` has its plain strings blanked; of a string with a subexpression
+    only the subexpressions count (`"$($i): [OK] $n"` holds no cast; review round 2)."""
+    text = re.sub(r"\"(?:[^\"`]|`.)*\"", lambda m: _ps_subexpressions(m.group(0)), text)
+    why = _ps_foreach_stage_refused(text)
+    if why:
+        return why
+    # `New-Object ('IO.StreamWriter')`, `-TypeName ($t)`: the type is an expression
+    if re.search(rf"(?i)\bnew-object\s+(?:-t\w*\s*:?\s*)?{_PS_NON_WORD}", text):
+        return "create an object whose type is an expression"
+    # `-Property @{} IO.StreamWriter x`: the value leaves no word, so the type that
+    # follows would read as the value
+    if re.search(
+        rf"(?i)\bnew-object\b[^|;\n)]*?\s-(?:a|p)\w*\s*:?\s*{_PS_NON_WORD}", text
+    ):
+        return "pass New-Object an argument list or property expression"
+    for m in re.finditer(r"\[([A-Za-z_][\w.]*(?:\[\])?)\]\s*(?=['\"$(@\w])", text):
+        kind = _dotnet_type(m.group(1))
+        if kind not in PS_CAST_TYPES and kind.removesuffix("[]") not in PS_CAST_TYPES:
+            return f"convert a value to [{m.group(1)}]"
+    return None
+
+
+def _ps_subexpressions(string: str) -> str:
+    """The `$( … )` parts of a double-quoted string, the text around them blanked."""
+    out: list[str] = []
+    depth, i = 0, 0
+    while i < len(string):
+        if depth == 0 and string.startswith("$(", i):
+            out.append("$(")
+            depth, i = 1, i + 2
+            continue
+        if depth:
+            c = string[i]
+            depth += {"(": 1, ")": -1}.get(c, 0)
+            out.append(c)
+        i += 1
+    return '"' + "".join(out) + '"'
 
 
 def ps_expression_refused(line: str) -> str | None:
@@ -947,25 +1174,34 @@ def ps_expression_refused(line: str) -> str | None:
     2026-12-04: `&('cm'+'d')`, `([type]'scriptblock')::Create`, `(Get-Item x).Delete()`,
     `| % Kill`). Single-quoted strings, here-strings and double-quoted strings without a
     subexpression are text, not code."""
+    # a member named by a string: `.'Delete'()`, `.ForEach('Delete')` (ro-ps-settings)
+    if re.search(r"\.\s*(?:'[^']*'|\"[^\"]*\")\s*\(", line):
+        return "call a method named by a string"
+    for m in re.finditer(r"\.\s*(?:foreach|where)\s*\(\s*(.)", line, re.IGNORECASE):
+        if m.group(1) in "'\"":
+            named = re.match(r"(['\"])(\w*)\1", line[m.start(1) :])
+            if not named or not ps_read_member(named.group(2)):
+                return "call a method named by a string on each item"
+        elif m.group(1) not in "{)":
+            return "pass something other than a script block to .ForEach()/.Where()"
     text = re.sub(r"@'.*?'@|@\".*?\"@", "''", line, flags=re.DOTALL)
     text = re.sub(r"'(?:[^']|'')*'", "''", text)
     text = re.sub(r"\"(?:[^\"`$]|`.|\$(?!\())*\"", '""', text)
     m = PS_EXPRESSION_REFUSED.search(text) or PS_COMPUTED_CALL.search(text)
     if m:
         return f"use `{m.group(0).strip()}`"
+    why = _ps_values_refused(text)
+    if why:
+        return why
     # `New-Object System.Text.UTF8Encoding($false)`: the type name before the constructor
     # arguments is no method call; the new-object rule judges the type itself
     text = re.sub(r"(?i)\bnew-object\s+(?:-typename\s+)?[\w.]+", "new-object T", text)
     for m in re.finditer(r"(?<!:)\.\s*([A-Za-z_]\w*)\s*\(", text):
-        if not PS_READ_METHOD.fullmatch(m.group(1)):
+        if m.group(1).lower() == "replace":
+            if not _replace_on_string(text, m.start()):
+                return "call .Replace() on something that may be a file (use -replace)"
+        elif not PS_READ_METHOD.fullmatch(m.group(1)):
             return f"call the method {m.group(1)}()"
-    for m in re.finditer(
-        r"(?:^|\|)\s*(?:%|foreach-object|foreach)\s+(?:-membername\s+)?([A-Za-z_]\w*)",
-        text,
-        re.IGNORECASE | re.MULTILINE,
-    ):
-        if m.group(1).lower() in PS_MEMBER_WRITES:
-            return f"call the method {m.group(1)} on each item"
     return None
 
 
@@ -2786,12 +3022,24 @@ def check_read_only_pipeline_stage(
     if name == "icacls" and any(a.lower().lstrip("/-") in ICACLS_CHANGES for a in rest):
         refuse("change permissions with icacls")
     if name == "new-object":
-        kind = next((a for a in rest if not a.startswith("-")), "")
-        if any(a.lower().startswith("-com") for a in rest) or (
-            _dotnet_type(kind.strip("'\"")) not in DOTNET_READ_TYPES
-            and not _dotnet_type(kind.strip("'\"")).startswith("collections.")
+        kind = new_object_type(rest)
+        # a type name has no path in it: Windows drops the trailing dot of
+        # `Collections./../x.txt` (review round 1, 2026-12-05)
+        if (
+            kind is None
+            or not re.fullmatch(
+                r"[A-Za-z_]\w*(?:\.\w+)*(?:\[[\w.,\[\] ]*\])?", kind.strip("'\"")
+            )
+            or (
+                _dotnet_type(kind.strip("'\"")) not in DOTNET_READ_TYPES
+                and not _dotnet_type(kind.strip("'\"")).startswith("collections.")
+            )
         ):
-            refuse(f"create a `{kind or 'COM'}` object")
+            refuse(f"create a `{kind or 'COM or unreadable'}` object")
+    if name in ("%", "foreach-object", "foreach") and dialect == "powershell":
+        why = foreach_member_refused(rest)
+        if why:
+            refuse(why)
     if name == "sqlite3" and not any(
         a.lower() in ("-readonly", "-version", "--version") for a in rest
     ):
@@ -3613,6 +3861,35 @@ def _git_live_writes(command: str, dialect: Dialect, cwd: str) -> list[str]:
     return out
 
 
+# A project's settings named anywhere inside a word, behind a variable too
+# (`$o.claude/settings.json`, `-o.claude/settings.json`); the Windows aliases of the name
+# (`settings.json.`, `settings.json::$DATA`) still end in the same text
+SETTINGS_TEXT = re.compile(r"\.claude[\\/]+settings(?:\.local)?\.json", re.IGNORECASE)
+
+
+def _settings_target_words(command: str, dialect: Dialect) -> list[str]:
+    """The parsed words of a line that can name a write target (ro-ps-settings,
+    2026-12-05): every write target the reader saw, its unresolved ones too, and every word
+    as written. A reader's input counts too (`cat .claude/settings.json > $out` asks):
+    exempting it opened a new variant in each review, an assignment, `-OutVariable`,
+    `Tee-Object` (ro-settings-reader). Only parsed words, quotes taken off: counting raw
+    tokens against parsed ones drew a new bypass in each review (ro-revert-settings). A
+    line the parser refuses: the pieces of its text, quotes taken off."""
+    from shellparse import ParseError, parse
+    from shellwrites import _command_targets
+
+    try:
+        commands = parse(command, dialect)
+    except ParseError:  # the pieces between separators, quotes taken off (as HEAD did)
+        return re.split(r"[\s<>|;&()]+", re.sub(r"['\"`]", "", command))
+    words: list[str] = []
+    for cmd in commands:
+        # the words as written, not program_and_args: the program slot is a basename, and
+        # an assignment (`$p='.claude/settings.json'`) lands there (review round 1)
+        words += _command_targets(cmd, dialect) + cmd.words
+    return words
+
+
 def shell_guarded_writes(command: str, dialect: Dialect, cwd: str) -> list[str]:
     """Reasons to ask about what a command line visibly writes (best effort, see
     shellwrites): a CLAUDE.md, or the live configuration under ~/.claude."""
@@ -3636,13 +3913,16 @@ def shell_guarded_writes(command: str, dialect: Dialect, cwd: str) -> list[str]:
         # a write whose target the reader could not tell (`'settings.json::$DATA'` reads as
         # a variable): a word that, its Windows aliases taken off, names a project's
         # settings counts as one of the targets (review round 2, 2026-12-03)
-        for raw in re.split(r"[\s'\"<>|;&()]+", command):
-            cand = windows_path_aliases(raw) if raw else ""
-            full = (
-                as_path(cand, cwd) if cand and not re.search(r"[$%`]", cand) else None
+        for word in _settings_target_words(command, dialect):
+            # `.claude./x`, `.claude/./x`, `a/../x`: the aliases taken off first
+            m = SETTINGS_TEXT.search(word) or SETTINGS_TEXT.search(
+                windows_path_aliases(word)
             )
-            if full and is_project_settings(full) and full not in targets:
-                targets.append(full)
+            if m:
+                # the folder before it is unknown; the one in cwd names the reason
+                full = as_path(m.group(0), cwd) or m.group(0)
+                if full not in targets:
+                    targets.append(full)
     return (
         [
             POLICY_SHELL_REASON.format(path=t)

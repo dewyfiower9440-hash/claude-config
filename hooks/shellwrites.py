@@ -85,6 +85,7 @@ PS_WRITE_ALL = {"remove-item", "ri", "del", "erase", "rd"}  # every listed path
 PS_COPY = {"copy-item", "copy", "cpi"}  # writes the destination
 PS_MOVE = {"move-item", "move", "mi"}  # changes source and destination
 PS_ONLY_ALIASES = {
+    "sc": "set-content",  # Windows PowerShell 5.1 (ro-ps-settings review round 2)
     "rm": "remove-item",
     "rmdir": "remove-item",
     "cp": "copy-item",
@@ -175,6 +176,29 @@ def _unix_targets(program: str, args: list[str]) -> list[str]:
         return _positionals(args, {"-s", "--size", "-r", "--reference"})
     if program == "dd":
         return [a[3:] for a in args if a.startswith("of=") and len(a) > 3]
+    if program == "sort":  # `-o f`, `-of`, `--output=f`, `--output f` (ro-ps-settings)
+        out: list[str] = []
+        for i, a in enumerate(args):
+            if a.startswith("--"):
+                # GNU takes any unambiguous prefix: `--out=f`, `--outp f`
+                name, eq, value = a[2:].partition("=")
+                if not name or not "output".startswith(name):
+                    continue
+                if eq:
+                    out.append(value)
+                elif i + 1 < len(args):
+                    out.append(args[i + 1])
+            # a cluster up to `o`, with no option before it that takes the rest as its
+            # value (`-to`: the separator is `o`; review round 2)
+            elif m := re.fullmatch(r"-[a-zA-Z]*?o(.*)", a):
+                if re.search(r"[ktTS]", a[1 : a.index("o", 1)]):
+                    continue
+                # `-o f`, `-of`, and a cluster ending in o (`-ro f`)
+                if m.group(1):
+                    out.append(m.group(1))
+                elif i + 1 < len(args):
+                    out.append(args[i + 1])
+        return [o for o in out if o]
     if program == "sed" and any(
         a.startswith("--in-place") or re.fullmatch(r"-[a-zA-Z]*i.*", a) for a in args
     ):

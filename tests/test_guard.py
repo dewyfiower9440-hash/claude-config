@@ -699,6 +699,116 @@ RO_LIST_CASES: list[tuple[tuple[str, dict], str | None, str]] = [
     (ps("Get-ChildItem C:/dev/p | ForEach-Object { $_.Delete() }"), REVIEWER, "deny"),
     (ps("(Get-Process notepad).Kill()"), AUDITOR, "deny"),
     (ps("(Get-Service Spooler).Stop()"), AUDITOR, "deny"),
+    # ro-ps-settings: one-step bypasses of the member checks (review round 2, 2026-12-04)
+    (ps("(Get-Item C:/dev/p/a.txt).'Delete'()"), REVIEWER, "deny"),
+    (ps('(Get-Item C:/dev/p/a.txt)."Delete"()'), REVIEWER, "deny"),
+    (ps("(Get-Item C:/dev/p/a.txt).ForEach('Delete')"), REVIEWER, "deny"),
+    (ps("Get-Item C:/dev/p/a.txt | % 'Delete'"), REVIEWER, "deny"),
+    (ps('Get-Item C:/dev/p/a.txt | ForEach-Object "Delete"'), REVIEWER, "deny"),
+    (ps("Get-Item C:/dev/p/a.txt | % -MemberName 'Delete'"), REVIEWER, "deny"),
+    (ps("Get-Item C:/dev/p/a.txt | ForEach-Object -Mem Delete"), REVIEWER, "deny"),
+    (ps("Get-Item C:/dev/p/a.txt | % -m Delete"), REVIEWER, "deny"),
+    (ps("Get-Item C:/dev/p/a.txt | % -MemberName:Delete"), REVIEWER, "deny"),
+    (
+        ps("ForEach-Object -InputObject (Get-Item C:/dev/p/a.txt) -MemberName Delete"),
+        REVIEWER,
+        "deny",
+    ),
+    (ps("Get-Item C:/dev/p/a.txt | % De`lete"), REVIEWER, "deny"),
+    (ps("Get-ChildItem *.log | ForEach-Object 'MoveTo' 'C:/x'"), REVIEWER, "deny"),
+    (ps("Get-Service spooler | % Pause"), AUDITOR, "deny"),
+    (ps("Get-Process notepad | % CloseMainWindow"), AUDITOR, "deny"),
+    (ps("New-Object -ArgumentList Math -TypeName IO.StreamWriter"), AUDITOR, "deny"),
+    (ps("New-Object -A guid IO.StreamWriter"), AUDITOR, "deny"),
+    (ps("New-Object -Ar guid -T IO.StreamWriter"), AUDITOR, "deny"),
+    (
+        ps(
+            "$w = New-Object -ArgumentList guid -TypeName IO.StreamWriter; $w.Dispose()"
+        ),
+        AUDITOR,
+        "deny",
+    ),
+    (ps("New-Object -Foo x Math"), AUDITOR, "deny"),
+    (
+        ps("(Get-Item C:/dev/p/a.txt).Replace('C:/dev/p/b.txt', $null)"),
+        REVIEWER,
+        "deny",
+    ),
+    (ps("$f = Get-Item a.txt; $f.Replace('b.txt', $null)"), REVIEWER, "deny"),
+    (ps("Get-Item a.txt | % { $_.Replace('b.txt', $null) }"), REVIEWER, "deny"),
+    # review round 1 of ro-ps-settings (2026-12-05): wildcard, splatted, parenthesised and
+    # subexpression member names; New-Object values the parser leaves no word for; casts
+    # that construct; `.Replace(` on a pipeline or a computed property
+    (ps("Get-Item a.txt | % Del*"), REVIEWER, "deny"),
+    (ps("Get-Item a.txt | % Delete.x"), REVIEWER, "deny"),
+    (ps("Get-Item a.txt | % [D]elete"), REVIEWER, "deny"),
+    (ps("Get-Process x | % Kil?"), AUDITOR, "deny"),
+    (ps("$p = @{MemberName='Delete'}; Get-Item a.txt | % @p"), REVIEWER, "deny"),
+    (ps("Get-Item a.txt | % ('Delete')"), REVIEWER, "deny"),
+    (ps('Get-Item a.txt | % -MemberName ("Delete")'), REVIEWER, "deny"),
+    (ps('Get-Item a.txt | % "Del$()ete"'), REVIEWER, "deny"),
+    (ps("Get-Item a.txt | ForEach-Object ('MoveTo') ('C:/x/b')"), REVIEWER, "deny"),
+    (ps("New-Object -Property @{} IO.StreamWriter Math"), AUDITOR, "deny"),
+    (ps("New-Object -Pr @{} IO.StreamWriter Math"), AUDITOR, "deny"),
+    (ps("New-Object -Property (@{}) IO.StreamWriter Math"), AUDITOR, "deny"),
+    (ps("New-Object -ArgumentList ('f') IO.StreamWriter Math"), AUDITOR, "deny"),
+    (
+        ps("New-Object -Property @{} IO.StreamWriter 'Collections./../../victim.txt'"),
+        AUDITOR,
+        "deny",
+    ),
+    (ps("New-Object 'Collections./../x.txt'"), AUDITOR, "deny"),
+    (ps("New-Object ('IO.StreamWriter') Math"), AUDITOR, "deny"),
+    (ps("New-Object -TypeName ('IO.StreamWriter') Math"), AUDITOR, "deny"),
+    (ps("$w = [IO.StreamWriter]'x.txt'; $w.Dispose()"), AUDITOR, "deny"),
+    (ps("$w = [IO.FileStream] 'x.txt'"), AUDITOR, "deny"),
+    (ps("(gc list.txt | gi).Replace('C:/x/b', 'C:/x/c')"), REVIEWER, "deny"),
+    (ps("(gc a; gi b).Replace('C:/x/b', 'C:/x/c')"), REVIEWER, "deny"),
+    (
+        ps("(gi a | select @{n='Name';e={$_}}).Name.Replace('b', 'c')"),
+        REVIEWER,
+        "deny",
+    ),
+    # ...while casts to value types and read members with arguments stay; review round 2
+    # (2026-12-05): a stage inside parentheses, common parameters, more casts and
+    # properties were refused
+    (ps("(gci *.py | % Name) -join ', '"), REVIEWER, "allow"),
+    (ps("$names = (gci | % { $_.BaseName })"), REVIEWER, "allow"),
+    (ps("@(gci | % Name)"), REVIEWER, "allow"),
+    (ps("$x = $(gci | % Name)"), REVIEWER, "allow"),
+    (ps("[string]::Join(',', (gci | % Name))"), REVIEWER, "allow"),
+    (ps("(gci | % Delete)"), REVIEWER, "deny"),
+    (ps("$n = 0; [int]::TryParse('5', [ref]$n)"), REVIEWER, "allow"),
+    (ps("[datetime[]]$d = @(); [short]1; [cultureinfo]'en-US'"), REVIEWER, "allow"),
+    (ps('$i = 1; Write-Host "$($i): [OK] $name"'), REVIEWER, "allow"),
+    (ps('Write-Host "$([IO.StreamWriter]$p)"'), AUDITOR, "deny"),
+    (ps("gci | % Name -ErrorAction SilentlyContinue"), REVIEWER, "allow"),
+    (ps("gci | % Name -OutVariable v"), REVIEWER, "allow"),
+    (ps("gci | measure Length -Sum | % Sum"), REVIEWER, "allow"),
+    (ps("gci | group Extension | % Group"), REVIEWER, "allow"),
+    (ps("if ((New-Object Text.StringBuilder) -and ($x)) { 1 }"), REVIEWER, "allow"),
+    (sh("sort -to -k2 a.txt"), REVIEWER, "allow"),
+    (ps("sc C:/dev/p/x.txt 'x'"), REVIEWER, "deny"),
+    (ps("[int]'5' + [string]$x.Length"), REVIEWER, "allow"),
+    (ps("$o = [ordered]@{}; [pscustomobject]$o | ConvertTo-Json"), REVIEWER, "allow"),
+    (ps("[datetime]'2026-01-01'"), REVIEWER, "allow"),
+    (ps("Get-ChildItem | % Name | % Substring 0 3"), REVIEWER, "allow"),
+    # ...while the read forms stay
+    (ps("Get-ChildItem | % Name"), REVIEWER, "allow"),
+    (ps("Get-ChildItem | ForEach-Object -MemberName FullName"), REVIEWER, "allow"),
+    (ps("'a-b'.Replace('-', '_')"), REVIEWER, "allow"),
+    (ps("$s -replace 'a', 'b'"), REVIEWER, "allow"),
+    (ps("(Get-Content a.txt -Raw).Replace('x', 'y')"), REVIEWER, "allow"),
+    (
+        ps("New-Object -TypeName Text.StringBuilder -ArgumentList 'x'"),
+        REVIEWER,
+        "allow",
+    ),
+    (
+        ps("New-Object -ArgumentList 'x' -TypeName Text.StringBuilder"),
+        REVIEWER,
+        "allow",
+    ),
     # ...while reading methods and plain strings stay
     (
         ps('$s = (Get-Content a.txt -Raw); $s.Split("`n").Count; $s.ToUpper().Trim()'),
@@ -736,13 +846,66 @@ RO_LIST_CASES: list[tuple[tuple[str, dict], str | None, str]] = [
     # the main session is not judged by the list
     (sh("tar xf a.tar"), None, "allow"),
     (ps("[System.IO.Path]::GetTempPath()"), None, "allow"),
-    # a write whose target is unknown counts every word of the line as a target, a project's
-    # settings read beside it too: narrowing that drew a new settings-write bypass in each of
-    # three reviews, so it was reverted (ro-revert-settings, 2026-12-04)
+    # ro-ps-settings: a write whose target is unknown looks for a project's settings in the
+    # parsed words, and finds it behind a variable too (2026-12-05). A reader's input
+    # counts as well: exempting it opened a new variant in each review (an assignment,
+    # -OutVariable, Tee-Object), so reading settings on such a line asks, as before
+    # (ro-settings-reader)
     (sh("cat .claude/settings.json > $out"), None, "ask"),
     (ps("Get-Content .claude/settings.json | Out-File $o"), None, "ask"),
     (sh("grep -n hooks .claude/settings.local.json > $o"), None, "ask"),
+    (
+        ps("sls -Path .claude/settings.json hooks -OutVariable f; Copy-Item y $f.Path"),
+        None,
+        "ask",
+    ),
+    (
+        ps(
+            "sls -Path .claude/settings.json hooks | Tee-Object -FilePath $o | "
+            "% { Copy-Item y $_.Path }"
+        ),
+        None,
+        "ask",
+    ),
+    (sh("cat e > $o.claude/settings.json"), None, "ask"),
+    (sh("cat e > \"$o\".claude/settings.js''on"), None, "ask"),
+    (sh("cp e $d/.claude/settings.json"), None, "ask"),
+    (sh("cp e $o/.claude/settings.js''on"), None, "ask"),
+    (ps('Copy-Item evil.json "$d.claude/settings.json"'), None, "ask"),
+    (sh("sort -o.claude/settings.json x"), None, "ask"),
+    (sh("sort --output=.claude/settings.json x"), None, "ask"),
+    (sh("cat .claude/settings.json | tee $o.claude/settings.local.json"), None, "ask"),
     (ps("Set-Content '.claude/settings.json::$DATA' x"), None, "ask"),
+    # review round 1: spellings of the folder the name is searched in, a line the parser
+    # refuses, an assignment, an abbreviated option (2026-12-05)
+    (sh("cp x .claude./settings.json; echo 'oops"), None, "ask"),
+    (sh("cp x .claude/./settings.json; echo 'oops"), None, "ask"),
+    (sh("cp x .claude/sub/../settings.json; echo 'oops"), None, "ask"),
+    (ps("Copy-Item x .claude./settings.json; @'"), None, "ask"),
+    (ps("Copy-Item x .claude/./settings.json; echo 'oops"), None, "ask"),
+    (sh("cp x $d/.claude/./settings.json"), None, "ask"),
+    (ps("$p='.claude/settings.json'; '{}' > $p"), None, "ask"),
+    (sh("sort --out=.claude/settings.json x"), None, "ask"),
+    # review round 2: a reader inside an assignment, or piped into a stage that writes
+    # no named target, does not hide the write; `sc` writes (2026-12-05)
+    (
+        ps(
+            "$f = (sls -Path .claude/settings.json -Pattern . -List).Path; "
+            "Copy-Item x $f"
+        ),
+        None,
+        "ask",
+    ),
+    (
+        ps(
+            "Select-String -Path .claude/settings.json -Pattern . -List | "
+            "% { '{}' | Out-File $_.Path }"
+        ),
+        None,
+        "ask",
+    ),
+    (ps("Get-Content .claude/settings.json | Set-Content $o"), None, "ask"),
+    (ps("sc .claude/settings.json '{}'"), None, "ask"),
     (sh("cp x .claude/settings.json && cat $y > $z"), None, "ask"),
     # review round 1: a reader on the line must not hide a write of the same file
     (
@@ -776,8 +939,9 @@ RO_LIST_CASES: list[tuple[tuple[str, dict], str | None, str]] = [
         None,
         "ask",
     ),
-    # HEAD too: the raw split on quotes leaves no settings name, and the line only reads it
-    (sh("cat .claude/settings.js''on > $o"), None, "allow"),
+    # allowed at 59d9374 only because the raw split on quotes left no settings name; the
+    # parsed word names it, and a reader's input counts (ro-settings-reader)
+    (sh("cat .claude/settings.js''on > $o"), None, "ask"),
     # re-review: a quoted reader and a glued write target (2026-12-04)
     (
         sh("cat .claude/settings.js''on > $o; sort -o'.claude/settings.json' x"),
