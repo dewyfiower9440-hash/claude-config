@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 task: linux-port
 ---
 
@@ -28,8 +28,8 @@ task: linux-port
 - [x] 6. `settings.json` 생성기: 템플릿 + `tools/render_settings.py --platform linux|windows`로 인터프리터·훅 경로를 채운다. 리눅스 SessionStart 확인은 `sh -c 'test -x ...'`.
 - [x] 7. 스킬·에이전트·규칙·글로벌 `CLAUDE.md`: 경로와 도구 설명을 리눅스 기준으로(PowerShell은 "Windows에서만"으로 표시, `rules/powershell.md`는 유지).
 - [x] 8. `tests/run_all.py`와 테스트: 플랫폼별 skip이 아닌 분기 테스트로. CI에 `ubuntu-latest` 잡 추가(windows 유지, PSScriptAnalyzer는 windows 잡만).
-- [ ] 9. 게이트 통과(리눅스) → `code-reviewer` → 커밋 → push → CI 두 잡 green 확인 → main으로 ff 병합.
-- [ ] 10. 활성화: 기존 `/home/csh/.claude`(없음)·`/root/.claude`는 백업 후, claude-home을 활성 위치로(clone 또는 이동, `projects/`의 기억 경로 이름 `C--dev-auto-code` → `-home-csh-dev-auto-code` 매핑 포함). settings.json 렌더 결과 적용, 새 세션에서 SessionStart·guard·discipline이 동작하는지 확인.
+- [x] 9. 게이트 통과(리눅스) → `code-reviewer` → 커밋 → push → CI 두 잡 green 확인 → main으로 ff 병합.
+- [x] 10. 활성화: 기존 `/home/csh/.claude`(없음)·`/root/.claude`는 백업 후, claude-home을 활성 위치로(clone 또는 이동, `projects/`의 기억 경로 이름 `C--dev-auto-code` → `-home-csh-dev-auto-code` 매핑 포함). settings.json 렌더 결과 적용, 새 세션에서 SessionStart·guard·discipline이 동작하는지 확인.
 
 ## 변경 범위
 - /home/csh/dev/_wt/claude-config/hooks/*.py, settings.json, CLAUDE.md, rules/*.md, skills/*/SKILL.md, agents/*.md, tests/*.py, .github/workflows/ci.yml, tools/render_settings.py, docs/plans/2026-12-20-linux-port.md
