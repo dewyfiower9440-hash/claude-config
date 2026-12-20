@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -156,23 +157,24 @@ check(
     (False, "x = 1\n"),
 )
 
-# ---- powershell
-warn = write("Warn.ps1", "function Get-Thing { gci }\n")
-r = edit(warn)
-check("ps1 analyzer warning -> exit 2", r.returncode, 2)
-check("ps1 feedback names the rule", "PSAvoidUsingCmdletAliases" in r.stderr, True)
-clean = write(
-    "Clean.ps1",
-    "function Get-Thing {\n    [CmdletBinding()]\n    param()\n    Get-ChildItem\n}\n",
-)
-check("clean ps1 -> 0", edit(clean).returncode, 0)
-odd = write("we[i]rd name.ps1", "function Get-Thing { gci }\n")
-r = edit(odd)
-check(
-    "F-T4 a file whose name holds wildcard characters is analysed as that file",
-    (r.returncode, "PSAvoidUsingCmdletAliases" in r.stderr),
-    (2, True),
-)
+# ---- powershell (PSScriptAnalyzer is installed on Windows only)
+if os.name == "nt":
+    warn = write("Warn.ps1", "function Get-Thing { gci }\n")
+    r = edit(warn)
+    check("ps1 analyzer warning -> exit 2", r.returncode, 2)
+    check("ps1 feedback names the rule", "PSAvoidUsingCmdletAliases" in r.stderr, True)
+    clean = write(
+        "Clean.ps1",
+        "function Get-Thing {\n    [CmdletBinding()]\n    param()\n    Get-ChildItem\n}\n",
+    )
+    check("clean ps1 -> 0", edit(clean).returncode, 0)
+    odd = write("we[i]rd name.ps1", "function Get-Thing { gci }\n")
+    r = edit(odd)
+    check(
+        "F-T4 a file whose name holds wildcard characters is analysed as that file",
+        (r.returncode, "PSAvoidUsingCmdletAliases" in r.stderr),
+        (2, True),
+    )
 # ---- a .cmd shim is run through cmd.exe: not with a path it would read as commands
 sys.path.insert(0, str(HOOK.parent))
 import format_lint as fl
@@ -181,7 +183,12 @@ web = ROOT / "web"
 (web / "node_modules" / ".bin").mkdir(parents=True)
 write("web/package.json", "{}\n")
 RAN = BASE / "prettier-ran.txt"
-write("web/node_modules/.bin/prettier.cmd", f'@echo off\r\necho ran> "{RAN}"\r\n')
+if os.name == "nt":
+    write("web/node_modules/.bin/prettier.cmd", f'@echo off\r\necho ran> "{RAN}"\r\n')
+else:  # no cmd.exe: a shell script, and no character of a path is read as a command
+    write("web/node_modules/.bin/prettier", f'#!/bin/sh\necho ran > "{RAN}"\n').chmod(
+        0o755
+    )
 plain = write("web/ok.ts", "const a=1\n")
 fl.ts_file(plain, ROOT)
 ran_plain = RAN.exists()
@@ -192,7 +199,7 @@ check(
     "F-T7 the project's own shim runs for a plain path, not for one with a cmd.exe "
     "metacharacter",
     (ran_plain, RAN.exists()),
-    (True, False),
+    (True, os.name != "nt"),
 )
 check(
     "F-T8 the run's tools share one time budget; a spent one runs nothing",
@@ -205,7 +212,6 @@ check(
 )
 
 # ---- the formatter runs inside the discipline post hook, before that hook reads the file
-import os
 import uuid
 
 DISC = HOOK.parent / "discipline.py"
@@ -462,20 +468,23 @@ check(
     ([], True),
 )
 # (final audit 2) a ruff that is a .cmd shim is not run with a path cmd.exe would read
-SHIM = BASE / "shimbin"
-write("../shimbin/ruff.cmd", f'@echo off\r\necho ran> "{BASE / "shim-ran.txt"}"\r\n')
-meta_file = write("deferred/a&b.py", UNDEFINED)
-saved_path = os.environ.get("PATH", "")
-os.environ["PATH"] = str(SHIM)
-try:
-    shim_result = fl.deferred_problems([str(meta_file)], str(ROOT))
-finally:
-    os.environ["PATH"] = saved_path
-check(
-    "F-T18 a ruff.cmd shim and a path with a cmd.exe metacharacter: not run, skip recorded",
-    (shim_result, (BASE / "shim-ran.txt").exists(), "cmd" in fl.deferred_skipped),
-    ([], False, True),
-)
+if os.name == "nt":  # .cmd shims and cmd.exe exist on Windows only
+    SHIM = BASE / "shimbin"
+    write(
+        "../shimbin/ruff.cmd", f'@echo off\r\necho ran> "{BASE / "shim-ran.txt"}"\r\n'
+    )
+    meta_file = write("deferred/a&b.py", UNDEFINED)
+    saved_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = str(SHIM)
+    try:
+        shim_result = fl.deferred_problems([str(meta_file)], str(ROOT))
+    finally:
+        os.environ["PATH"] = saved_path
+    check(
+        "F-T18 a ruff.cmd shim and a path with a cmd.exe metacharacter: not run, skip recorded",
+        (shim_result, (BASE / "shim-ran.txt").exists(), "cmd" in fl.deferred_skipped),
+        ([], False, True),
+    )
 s, f = turn_with("deferred/imports.py", "import os\n\nx = 1\n")
 check(
     "F-T12 an unused import at the Stop: named too",

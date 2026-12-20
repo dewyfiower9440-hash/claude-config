@@ -42,7 +42,13 @@ SECRET_PATH_PATTERNS = [
     r"(^|[\\/])\.kube[\\/]config$",
     # in a user profile only (where npm keeps tokens); a project's .npmrc holds pnpm
     # settings such as node-linker (review, 2026-12-03)
-    r"(^~|(^|[\\/])Users[\\/][^\\/]+)[\\/]\.npmrc$",
+    r"(^~|(^|[\\/])Users[\\/][^\\/]+|^/home/[^/]+|^/root)[\\/]\.npmrc$",
+    # linux-port: gh keeps its token in this file where no keyring holds it (a server)
+    r"(^|[\\/])\.config[\\/]gh[\\/]hosts\.ya?ml$",
+    # linux-port review: the projects' secrets folder (~/dev/secrets, C:\\dev\\secrets) and
+    # a process's environment, the file form of `printenv`
+    r"(^|[\\/])dev[\\/]secrets[\\/]",
+    r"^/proc/[^/]+/environ$",
     r"(^|[\\/])\.pypirc$",
     r"(^|[\\/])\.docker[\\/]config\.json$",
     r"(^|[\\/])gcloud[\\/](credentials|access_tokens)\.db$",
@@ -59,6 +65,9 @@ SECRET_COMMANDS = [
     r"Get-StoredCredential",
     r"GetNetworkCredential\(\)\.Password",
     r"\bkeyring\s+get\b",
+    # linux-port: the Linux keyring and password store, in place of the Credential Manager
+    r"\bsecret-tool\s+(lookup|search)\b",  # `search` prints the secret of each match
+    r"(^|[;&|(]\s*)pass\s+(show\s+)?[\w.@-]+/",  # `pass` as the command, not a word
     r"\bprintenv\b|\benv\s*$|Get-ChildItem\s+env:|\bgci\s+env:|\bls\s+env:",
 ]
 
@@ -712,6 +721,12 @@ def nested_scripts(program: str, args: list[str]) -> list[tuple[str, Dialect]]:
     return []
 
 
+# `pass` subcommands that print no secret (anything else names an entry or prints one)
+# (not `edit`: it hands the decrypted entry to $EDITOR, and `EDITOR=cat` prints it)
+PASS_NO_PRINT = {"ls", "list", "find", "search", "init", "insert", "add", "rm",
+                 "remove", "delete", "mv", "rename", "cp", "copy", "git", "help", "version"}  # fmt: skip
+
+
 def check_secret_command(program: str, args: list[str], first_word: str) -> None:
     lowered = [a.lower() for a in args]
     words = [program, *(_basename(a) for a in args)]
@@ -730,6 +745,15 @@ def check_secret_command(program: str, args: list[str], first_word: str) -> None
             and any(a in ("fill", "get") for a in git_subcommand(args)[1:2])
         )
         or (program == "cmdkey" and "/list" in lowered)
+        # linux-port: the Linux keyring (`secret-tool lookup`) and the password store
+        # (`pass show x`, `pass x`; listing, searching names and changing are not reads)
+        or (program == "secret-tool" and lowered[:1] in (["lookup"], ["search"]))
+        or (
+            program == "pass"
+            and bool(lowered)
+            and lowered[0] not in PASS_NO_PRINT
+            and not lowered[0].startswith("-")
+        )
         # `keyring get`, also as `python -m keyring get`, `uv run keyring get`
         or any(
             a == "keyring" and words[k + 1] == "get" for k, a in enumerate(words[:-1])
@@ -1432,10 +1456,12 @@ _HOME_FORM = re.compile(
     r"(?=$|[\\/])",
     re.IGNORECASE,
 )
-# The names a shell gives the temp folder (Git Bash's /tmp is the Windows temp folder).
-# Without them the session state under it was protected under its literal path only.
+# The names a shell gives the temp folder (Git Bash's /tmp is the Windows temp folder;
+# elsewhere /tmp is a folder of its own). Without them the session state under it was
+# protected under its literal path only.
 _TEMP_FORM = re.compile(
-    r"^(/tmp|\$TMPDIR|\$TEMP|\$TMP|\$\{TMPDIR\}|\$\{TEMP\}|\$\{TMP\}|%TEMP%|%TMP%"
+    ("^(/tmp|" if os.name == "nt" else "^(")
+    + r"\$TMPDIR|\$TEMP|\$TMP|\$\{TMPDIR\}|\$\{TEMP\}|\$\{TMP\}|%TEMP%|%TMP%"
     r"|\$env:TEMP|\$env:TMP|\$\{env:TEMP\}|\$\{env:TMP\})(?=$|[\\/])",
     re.IGNORECASE,
 )
@@ -1945,7 +1971,10 @@ def sweep_starts(program: str, args: list[str], dialect: Dialect) -> list[str] |
 
 # devenv-final 18: what a recursive delete names is resolved like any path (`~/`, `~/*`,
 # `$HOME/`, `/c/Users/x`, a `cd` before it) instead of being matched as text.
-PROJECTS_ROOT = os.path.normpath(os.environ.get("CLAUDE_PROJECTS_ROOT") or "C:/dev")
+PROJECTS_ROOT = os.path.normpath(
+    os.environ.get("CLAUDE_PROJECTS_ROOT")
+    or ("C:/dev" if os.name == "nt" else os.path.join(HOME_DIR, "dev"))
+)
 DELETE_REASON = (
     "recursive delete of {path}: the home folder, the projects folder, a drive root, or a "
     "folder above them"

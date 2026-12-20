@@ -1,12 +1,12 @@
 ---
 name: release-hooks
-description: Release a change of this configuration repository (~/.claude - hooks, settings.json, skills, agents, rules) the safe way - from the work tree, through the gate and a hook latency comparison, by a fast-forward merge into main, then push and CI. Use when hooks or settings were changed in C:\dev\_wt\claude-config and should go live. Not for any other project (use /commit and /predeploy there), and never for editing files under ~/.claude directly.
+description: Release a change of this configuration repository (~/.claude - hooks, settings.json, skills, agents, rules) the safe way - from the work tree, through the gate and a hook latency comparison, by a fast-forward merge into main, then push and CI. Use when hooks or settings were changed in ~/dev/_wt/claude-config and should go live. Not for any other project (use /commit and /predeploy there), and never for editing files under ~/.claude directly.
 argument-hint: [branch in the work tree, default: its current branch]
 ---
 
 # Release hooks
 
-The live hooks run from the working tree of `~/.claude`. A broken guard or pre hook refuses every tool call (`onFailure: "block"`), so nothing is edited there: `~/.claude` changes only by a fast-forward merge of a commit that passed the gate in the work tree `C:\dev\_wt\claude-config` (CLAUDE.md `## Release`).
+The live hooks run from the working tree of `~/.claude`. A broken guard or pre hook refuses every tool call (`onFailure: "block"`), so nothing is edited there: `~/.claude` changes only by a fast-forward merge of a commit that passed the gate in the work tree `~/dev/_wt/claude-config` (CLAUDE.md `## Release`).
 
 ## 1. Where things stand
 - Run from the work tree root. `git status --short` must be clean (commit first, `/commit` conventions); `git -C ~/.claude status --short` must show no change under `hooks/` or `settings.json` (if it does, stop and report: somebody edited the live copy).

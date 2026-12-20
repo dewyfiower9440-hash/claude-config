@@ -36,7 +36,9 @@ def check(name: str, got: object, want: object) -> None:
     )
 
 
-ROOT = "C:/proj"
+WIN = os.name == "nt"
+ROOT = "C:/proj" if WIN else "/proj"
+OTHER = "C:/other" if WIN else "/other"  # a folder outside the project
 DECLARED = {
     "root": ROOT,
     "gate": "uv run ruff check . && uv run pytest -q --cov",
@@ -141,18 +143,18 @@ check("gate failed event -> failed", outcome(gate, DECLARED, failed=True), "fail
 check("gate in background -> unknown", outcome(gate, DECLARED, bg=True), "unknown")
 check(
     "gate from another dir -> not evidence",
-    outcome(gate, DECLARED, cwd="C:/other"),
+    outcome(gate, DECLARED, cwd=OTHER),
     None,
 )
 check(
     "cd into root then gate -> passed",
-    outcome(f"cd {ROOT} && " + gate, DECLARED, cwd="C:/other"),
+    outcome(f"cd {ROOT} && " + gate, DECLARED, cwd=OTHER),
     "passed",
 )
 check(
-    "Git Bash /c/ path cd -> passed",
-    outcome("cd /c/proj && " + gate, DECLARED, cwd="C:/other"),
-    "passed",
+    "Git Bash /c/ path cd -> passed (Windows; elsewhere /c/proj is another folder)",
+    outcome("cd /c/proj && " + gate, DECLARED, cwd=OTHER),
+    "passed" if WIN else None,
 )
 check("subset of gate -> partial", outcome("uv run pytest -q", DECLARED), "partial")
 check("non-check command -> None", outcome("git status", DECLARED), None)
@@ -178,9 +180,9 @@ BYPASSES = [
     ("gate && echo", gate + " && echo ok", ROOT),
     ("set -e; gate; echo", "set -e; " + gate + "; echo done", ROOT),
     ("set -euo pipefail; gate | tail", "set -euo pipefail; " + gate + " | tail", ROOT),
-    ("cd root; gate (not &&)", f"cd {ROOT}; " + gate, "C:/other"),
-    ("cd root && cd root && gate", f"cd {ROOT} && cd {ROOT} && " + gate, "C:/other"),
-    ("cd -P root && gate", f"cd -P {ROOT} && " + gate, "C:/other"),
+    ("cd root; gate (not &&)", f"cd {ROOT}; " + gate, OTHER),
+    ("cd root && cd root && gate", f"cd {ROOT} && cd {ROOT} && " + gate, OTHER),
+    ("cd -P root && gate", f"cd -P {ROOT} && " + gate, OTHER),
 ]
 for label, line, where in BYPASSES:
     check(f"V-T1 {label} -> unknown", outcome(line, DECLARED, cwd=where), "unknown")
@@ -239,9 +241,13 @@ check(
     "V-T3 the two forms that count: the gate alone at the root; a literal cd to the root",
     (
         outcome(gate, DECLARED),
-        outcome(f"cd {ROOT} && " + gate, DECLARED, cwd="C:/other"),
-        outcome('cd "C:/proj" && ' + gate, DECLARED, cwd=ROOT + "/pkg"),
-        outcome("cd /c/proj && " + gate, DECLARED, cwd="C:/other"),
+        outcome(f"cd {ROOT} && " + gate, DECLARED, cwd=OTHER),
+        outcome(f'cd "{ROOT}" && ' + gate, DECLARED, cwd=ROOT + "/pkg"),
+        outcome(
+            ("cd /c/proj" if WIN else f"cd {ROOT}/") + " && " + gate,
+            DECLARED,
+            cwd=OTHER,
+        ),
     ),
     ("passed", "passed", "passed", "passed"),
 )
@@ -270,7 +276,7 @@ check(
         outcome("uv run pytest -q --cov", two),
         outcome("uv run pytest -q", two),
         outcome("git status", two),
-        outcome("uv run pytest -q", two, cwd="C:/other"),
+        outcome("uv run pytest -q", two, cwd=OTHER),
     ),
     ("unknown", "unknown", "unknown", None, None),
 )
@@ -454,21 +460,22 @@ check(
     "passed",
 )
 
-# guard-b15 1: Git Bash's /tmp is the Windows temp folder, for cwd tracking too
+# guard-b15 1: Git Bash's /tmp is the Windows temp folder, for cwd tracking too (elsewhere
+# /tmp is itself)
 check(
     "_resolve: /tmp/x is under the temp folder",
-    v._resolve("C:/x", "/tmp/a/b"),
-    os.path.normpath(os.path.join(tempfile.gettempdir(), "a", "b")),
+    v._resolve(OTHER, "/tmp/a/b"),
+    os.path.normpath(os.path.join(tempfile.gettempdir() if WIN else "/tmp", "a", "b")),
 )
 check(
     "_resolve: /tmp alone is the temp folder",
-    v._resolve("C:/x", "/tmp"),
-    os.path.normpath(tempfile.gettempdir()),
+    v._resolve(OTHER, "/tmp"),
+    os.path.normpath(tempfile.gettempdir() if WIN else "/tmp"),
 )
 check(
     "_resolve: /tmpx is not the temp folder",
-    v._resolve("C:/x", "/tmpx"),
-    os.path.normpath("C:/tmpx"),
+    v._resolve(OTHER, "/tmpx"),
+    os.path.normpath("C:/tmpx" if WIN else "/tmpx"),
 )
 # guard-b15 5: a pattern that the shell expands to one folder is followed
 _pat = Path(tempfile.mkdtemp(prefix="verification-cd-"))

@@ -19,13 +19,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HOOKS = HERE.parent / "hooks"
+sys.path.insert(0, str(HERE))  # python -I drops the script's folder
+from _portable import DEV_ROOT, link_dir, unlink_dir
+
 # Under the gate every run has its own folder for these (run_all.GATE_TMP_ROOT, inside
 # tests/ as before); alone, tests/ itself.
 TMP_ROOT = Path(os.environ.get("GATE_TMP_ROOT") or Path(__file__).resolve().parent)
 HOME, WITNESS = TMP_ROOT / "_tmp_scope_home", TMP_ROOT / "_tmp_scope_w"
 # No folder above ROOT holds a .git entry, so ROOT/data is certainly outside any repository.
 # Under the gate every run has a folder of its own (run_all.GATE_WORK_ROOT); alone, as before.
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT") or DEV_ROOT)
 ROOT = WORK_ROOT / "_scope_t"
 A, B, DATA = ROOT / "a", ROOT / "b", ROOT / "data"
 
@@ -33,8 +36,7 @@ A, B, DATA = ROOT / "a", ROOT / "b", ROOT / "data"
 def rm_tree(path: Path) -> None:
     """Remove a tree that may hold a junction (unlink it first: never follow it)."""
     for link in (path / "a" / "docs" / "plans" / "link", path / "data" / "link"):
-        if os.path.lexists(link):
-            os.rmdir(link)
+        unlink_dir(link)
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -73,11 +75,7 @@ for repo in (A, B):
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
 (DATA / "raw").mkdir(parents=True)
 LINK = A / "docs" / "plans" / "link"
-subprocess.run(
-    ["cmd", "/c", "mklink", "/J", str(LINK), str(B / "docs" / "plans")],
-    check=True,
-    capture_output=True,
-)
+link_dir(LINK, B / "docs" / "plans")
 
 BASE = os.path.normcase(str(A))
 SRC = d._norm(str(A / "src/**"))
@@ -239,27 +237,24 @@ check(
 OTHER_DATA = ROOT / "data2"
 (OTHER_DATA / "raw").mkdir(parents=True)
 DATA_LINK = DATA / "link"
-subprocess.run(
-    ["cmd", "/c", "mklink", "/J", str(DATA_LINK), str(OTHER_DATA)],
-    check=True,
-    capture_output=True,
-)
+link_dir(DATA_LINK, OTHER_DATA)
 check(
     "P-T16 a link inside the approved data folder that leads to another data folder",
     covered([SRC, DATA_GLOB], DATA_LINK / "raw" / "y.bin"),
     False,
 )
 UNC_FILE = "\\\\nohost.invalid\\share\\raw\\x.jsonl"
-check(
-    "P-T17 a UNC path is not covered by a code pattern",
-    covered(["//nohost.invalid/share/**", d._norm("//**"), "/**"], UNC_FILE),
-    False,
-)
-check(
-    "P-T17 ... only by the data block",
-    covered([SRC, "data://nohost.invalid/share/**"], UNC_FILE),
-    True,
-)
+if os.name == "nt":  # UNC paths exist on Windows only
+    check(
+        "P-T17 a UNC path is not covered by a code pattern",
+        covered(["//nohost.invalid/share/**", d._norm("//**"), "/**"], UNC_FILE),
+        False,
+    )
+    check(
+        "P-T17 ... only by the data block",
+        covered([SRC, "data://nohost.invalid/share/**"], UNC_FILE),
+        True,
+    )
 check(
     "P-T17 the long-path spelling of the approving repo's plan file",
     covered([SRC], "\\\\?\\" + str(A / "docs" / "plans" / "x.md")),
@@ -453,11 +448,7 @@ OUTSIDE = ROOT / "outside-code"
 OUTSIDE.mkdir()
 subprocess.run(["git", "init", "-q"], cwd=OUTSIDE, check=True)
 CODE_LINK = A / "src" / "vendor"
-subprocess.run(
-    ["cmd", "/c", "mklink", "/J", str(CODE_LINK), str(OUTSIDE)],
-    check=True,
-    capture_output=True,
-)
+link_dir(CODE_LINK, OUTSIDE)
 check(
     "N-T2 code reached through a link that leaves the approved scope is not covered; the "
     "same pattern still covers what really is there",
@@ -468,7 +459,7 @@ check(
     ),
     (False, True, True),
 )
-os.rmdir(CODE_LINK)
+unlink_dir(CODE_LINK)
 LATE_TASK = "---\nstatus: in-progress\n---\n\n# P\n\n## 단계\n- [ ] 1. a\n\n## 참고\ntask: quoted-below\n"
 HEAD_TASK = "---\nstatus: in-progress\n---\n\n# P\n\ntask: in-the-head\n\n## 단계\ntask: quoted-below\n"
 FRONT_TASK = "---\nstatus: in-progress\ntask: from-the-frontmatter\n---\n\n# P\n\ntask: in-the-head\n"

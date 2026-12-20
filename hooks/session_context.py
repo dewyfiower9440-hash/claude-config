@@ -42,7 +42,10 @@ NOTE_LINE_CHARS = 240  # one note line: a path, a task id or reason, a count
 NOTES_CHARS = 1200  # all notes together; the rest of the cap is the main plan's
 PLAN_READ_CHARS = 262144  # a plan's frontmatter and steps are near its top
 LISTED_PROJECTS = 30
-DEFAULT_PROJECTS_ROOT = "C:/dev"
+# The projects folder: C:/dev on Windows, ~/dev elsewhere (CLAUDE_PROJECTS_ROOT overrides).
+DEFAULT_PROJECTS_ROOT = (
+    "C:/dev" if os.name == "nt" else os.path.expanduser("~").rstrip("/") + "/dev"
+)
 HEADER = "[session-context] 자동 주입된 작업 상태 (SessionStart hook)"
 # devenv-final 24: everything below that comes from the repository (plan text, branch,
 # commit subjects, file names) is somebody's text, not this hook's. It is quoted line by
@@ -292,7 +295,7 @@ def config_note(changed: int) -> list[str]:
 # knowledge-at-start: the vault's hand-written notes (problems with cause, patch and
 # verification) were written but never read back. Their titles are listed at the start of
 # a session; the rules' learning loop says to read the note that names the problem at hand.
-DEFAULT_KNOWLEDGE = "C:/dev/vault/notes/knowledge"
+DEFAULT_KNOWLEDGE = DEFAULT_PROJECTS_ROOT + "/vault/notes/knowledge"
 KNOWLEDGE_LISTED = 8
 KNOWLEDGE_TITLE_CHARS = 80
 

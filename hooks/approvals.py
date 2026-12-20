@@ -451,6 +451,10 @@ def _read_json(path: Path, what: str) -> Any:
                 time.sleep(_jitter_s())
     except FileNotFoundError:
         raise
+    except (
+        NotADirectoryError
+    ) as e:  # POSIX: a parent is a file, so the file is not there
+        raise FileNotFoundError(str(path)) from e
     except (OSError, ValueError, RecursionError) as e:
         raise StoreCorrupt(f"{what} 손상: {path.name} ({type(e).__name__})") from e
     raise StoreCorrupt(

@@ -19,13 +19,17 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # python -I drops the script's folder
 import inproc
+from _portable import wp
 
 sys.stdout.reconfigure(errors="backslashreplace")
 HERE = Path(__file__).resolve().parent
 HOOKS = HERE.parent / "hooks"
 TMP_ROOT = Path(os.environ.get("GATE_TMP_ROOT") or HERE)
 ROOT = TMP_ROOT / "_tmp_security_advice"
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_security_advice_proj"
 for p in (ROOT, PROJ):
     shutil.rmtree(p, ignore_errors=True)
@@ -105,26 +109,28 @@ check(
     [
         triggers(
             "Edit",
-            {"file_path": "C:/dev/auth-service/README.md"},
-            "C:/dev/auth-service",
+            {"file_path": wp("C:/dev/auth-service/README.md")},
+            wp("C:/dev/auth-service"),
         ),
         triggers(
             "Edit",
-            {"file_path": "C:/dev/auth-service/src/orders.py"},
-            "C:/dev/auth-service",
+            {"file_path": wp("C:/dev/auth-service/src/orders.py")},
+            wp("C:/dev/auth-service"),
         ),
-        triggers("Edit", {"file_path": "C:/Users/author/proj/x.py"}, None),
+        triggers("Edit", {"file_path": wp("C:/Users/author/proj/x.py")}, None),
         triggers(
-            "Edit", {"file_path": "C:/p/docs/plans/2026-11-20-signing.md"}, "C:/p"
+            "Edit",
+            {"file_path": wp("C:/p/docs/plans/2026-11-20-signing.md")},
+            wp("C:/p"),
         ),
         triggers(
             "Edit",
-            {"file_path": "C:/dev/auth-service/src/auth.py"},
-            "C:/dev/auth-service",
+            {"file_path": wp("C:/dev/auth-service/src/auth.py")},
+            wp("C:/dev/auth-service"),
         ),
-        triggers("Edit", {"file_path": "C:/dev/x/auth/login.py"}, "C:/dev/x"),
+        triggers("Edit", {"file_path": wp("C:/dev/x/auth/login.py")}, wp("C:/dev/x")),
         triggers("Edit", {"file_path": "auth/login.py"}, None),
-        triggers("Edit", {"file_path": "C:/elsewhere/api_key.txt"}, None),
+        triggers("Edit", {"file_path": wp("C:/elsewhere/api_key.txt")}, None),
     ],
     [
         [],

@@ -22,6 +22,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # python -I drops the script's folder
 import inproc
+from _portable import link_dir
 
 sys.stdout.reconfigure(errors="backslashreplace")
 HERE = Path(__file__).resolve().parent
@@ -33,7 +34,10 @@ ROOT = (
     TMP_ROOT / "_tmp_prompt_approval"
 )  # its own: test_project_switch has `_tmp_switch`
 # Under the gate every run has a folder of its own (run_all.GATE_WORK_ROOT); alone, as before.
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_prompt_proj"
 for p in (ROOT, PROJ):
     shutil.rmtree(p, ignore_errors=True)
@@ -1527,28 +1531,25 @@ check(
 )
 
 # ---- other spellings of a path in the repository (audit 2)
-import _winapi
-import ctypes
-
 s = lose("승인")
 link = ROOT / "link-to-proj"
-_winapi.CreateJunction(str(PROJ), str(link))
-buffer = ctypes.create_unicode_buffer(600)
-got = ctypes.windll.kernel32.GetShortPathNameW(
-    str(PROJ / "src" / "brand_new_long_name.py"), buffer, 600
-)
+link_dir(link, PROJ)
 (PROJ / "src" / "brand_new_long_name.py").write_text("x\n", encoding="utf-8")
-got = ctypes.windll.kernel32.GetShortPathNameW(
-    str(PROJ / "src" / "brand_new_long_name.py"), buffer, 600
-)
-short = Path(buffer.value) if got else PROJ / "src" / "brand_new_long_name.py"
+short = PROJ / "src" / "brand_new_long_name.py"
+if os.name == "nt":  # 8.3 short names and case-insensitive paths are Windows only
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(600)
+    got = ctypes.windll.kernel32.GetShortPathNameW(str(short), buffer, 600)
+    short = Path(buffer.value) if got else short
+upper = Path(str(PROJ / "src" / "a.py").upper())
 check(
-    "L-T18 the repository reached another way is the repository: through a junction, by "
-    "another letter case, with forward slashes, with `..`, and by an 8.3 short name where "
-    "the volume has them",
+    "L-T18 the repository reached another way is the repository: through a directory link, "
+    "with forward slashes, with `..`, and (Windows) by another letter case and by an 8.3 "
+    "short name where the volume has them",
     (
         NO_RECORD in write_refusal(s, link / "src" / "a.py", "p2"),
-        NO_RECORD in write_refusal(s, Path(str(PROJ / "src" / "a.py").upper()), "p2"),
+        os.name != "nt" or NO_RECORD in write_refusal(s, upper, "p2"),
         NO_RECORD in write_refusal(s, Path((PROJ / "src" / "a.py").as_posix()), "p2"),
         NO_RECORD in write_refusal(s, PROJ / "other" / ".." / "src" / "a.py", "p2"),
         NO_RECORD in write_refusal(s, short, "p2"),

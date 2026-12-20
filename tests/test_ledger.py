@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # python -I drops the script's folder
 import inproc
+from _portable import python_shim
 
 sys.stdout.reconfigure(errors="backslashreplace")
 HERE = Path(__file__).resolve().parent
@@ -30,7 +32,10 @@ HOOKS = HERE.parent / "hooks"
 TMP_ROOT = Path(os.environ.get("GATE_TMP_ROOT") or Path(__file__).resolve().parent)
 ROOT = TMP_ROOT / "_tmp_ledger"
 # Under the gate every run has a folder of its own (run_all.GATE_WORK_ROOT); alone, as before.
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_ledger_proj"
 for p in (ROOT, PROJ):
     shutil.rmtree(p, ignore_errors=True)
@@ -450,7 +455,13 @@ check(
 sys.path.insert(0, str(HOOKS))
 import discipline as disc
 
-BASE = "c:\\dev\\proj"
+
+def wp(path: str) -> str:
+    """A Windows path literal of these cases, as the same path on this platform."""
+    return path if os.name == "nt" else re.sub(r"^[cC]:", "", path).replace("\\", "/")
+
+
+BASE = wp("c:\\dev\\proj")
 cap = getattr(disc, "ledger_capped", lambda state, base: None)
 clean_state = {"dirty": {}, "content_tracked_roots": [], "evidence": {}}
 check(
@@ -461,32 +472,35 @@ check(
 for label, extra in (
     (
         "a repository inside the task whose content is late",
-        {"content_late": ["C:\\dev\\proj"]},
+        {"content_late": [wp("C:\\dev\\proj")]},
     ),
     (
         "... unknown (the marker is a folder inside it)",
-        {"content_unknown": ["C:\\dev\\proj\\src"]},
+        {"content_unknown": [wp("C:\\dev\\proj\\src")]},
     ),
-    ("... unknown (the marker is a folder above it)", {"content_unknown": ["C:\\dev"]}),
-    ("... too large", {"content_too_large": ["C:\\dev\\proj\\vendor\\big"]}),
-    ("... removed", {"content_removed": ["C:\\dev\\proj\\vendor\\gone"]}),
+    (
+        "... unknown (the marker is a folder above it)",
+        {"content_unknown": [wp("C:\\dev")]},
+    ),
+    ("... too large", {"content_too_large": [wp("C:\\dev\\proj\\vendor\\big")]}),
+    ("... removed", {"content_removed": [wp("C:\\dev\\proj\\vendor\\gone")]}),
     (
         "a state reset that is still open",
-        {"state_reset": {"at": 5.0, "why": "w", "roots": ["c:\\dev\\proj"]}},
+        {"state_reset": {"at": 5.0, "why": "w", "roots": [wp("c:\\dev\\proj")]}},
     ),
     ("an approval warning", {"approval_warning": "something"}),
     (
         "an edit git cannot see, newer than the evidence",
         {
-            "dirty": {"c:\\dev\\proj": {"at": 9.0, "files": ["x"]}},
-            "evidence": {"c:\\dev\\proj": {"at": 5.0, "outcome": "passed"}},
+            "dirty": {wp("c:\\dev\\proj"): {"at": 9.0, "files": ["x"]}},
+            "evidence": {wp("c:\\dev\\proj"): {"at": 5.0, "outcome": "passed"}},
         },
     ),
     (
         "an edit git cannot see whose evidence did not pass",
         {
-            "dirty": {"c:\\dev\\proj": {"at": 4.0, "files": ["x"]}},
-            "evidence": {"c:\\dev\\proj": {"at": 5.0, "outcome": "partial"}},
+            "dirty": {wp("c:\\dev\\proj"): {"at": 4.0, "files": ["x"]}},
+            "evidence": {wp("c:\\dev\\proj"): {"at": 5.0, "outcome": "partial"}},
         },
     ),
 ):
@@ -494,22 +508,22 @@ for label, extra in (
 check(
     "R-T19 not capped by the same things in another repository, or by a covered edit",
     [
-        cap({**clean_state, "content_late": ["C:\\dev\\other"]}, BASE),
-        cap({**clean_state, "content_removed": ["C:\\dev\\projector"]}, BASE),
+        cap({**clean_state, "content_late": [wp("C:\\dev\\other")]}, BASE),
+        cap({**clean_state, "content_removed": [wp("C:\\dev\\projector")]}, BASE),
         cap(
             {
                 **clean_state,
-                "dirty": {"c:\\dev\\proj": {"at": 4.0, "files": ["x"]}},
-                "evidence": {"c:\\dev\\proj": {"at": 5.0, "outcome": "passed"}},
+                "dirty": {wp("c:\\dev\\proj"): {"at": 4.0, "files": ["x"]}},
+                "evidence": {wp("c:\\dev\\proj"): {"at": 5.0, "outcome": "passed"}},
             },
             BASE,
         ),
         cap(
             {
                 **clean_state,
-                "dirty": {"c:\\dev\\proj": {"at": 9.0, "files": ["x"]}},
-                "content_tracked_roots": ["c:\\dev\\proj"],
-                "evidence": {"c:\\dev\\proj": {"at": 5.0, "outcome": "passed"}},
+                "dirty": {wp("c:\\dev\\proj"): {"at": 9.0, "files": ["x"]}},
+                "content_tracked_roots": [wp("c:\\dev\\proj")],
+                "evidence": {wp("c:\\dev\\proj"): {"at": 5.0, "outcome": "passed"}},
             },
             BASE,
         ),
@@ -1144,10 +1158,7 @@ kgit("add", "-A")
 kgit("commit", "-q", "-m", "init")
 KBIN = ROOT / "kbin"
 KBIN.mkdir()
-(KBIN / "gh.cmd").write_text(
-    f'@echo off\r\n"{sys.executable}" -I "{HERE / "fake_gh.py"}" %*\r\n',
-    encoding="utf-8",
-)
+python_shim(KBIN, "gh", HERE / "fake_gh.py")
 KSCENARIO = ROOT / "kscenario.json"
 KLEDGER = ROOT / "k-ledger"
 KENV = dict(

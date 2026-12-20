@@ -25,6 +25,7 @@ targets, never fewer.
 
 from __future__ import annotations
 
+import os
 import re
 
 from shellparse import Dialect, ParseError, SimpleCommand, parse, program_and_args
@@ -308,7 +309,7 @@ def _posix_special(target: str, dialect: Dialect) -> str | None:
     low = target.lower()
     if low.startswith(POSIX_DEVICES) or low in ("/dev", "/proc"):
         return ""
-    if low == "/tmp" or low.startswith("/tmp/"):
+    if os.name == "nt" and (low == "/tmp" or low.startswith("/tmp/")):  # Git Bash
         import tempfile
 
         return tempfile.gettempdir() + target[4:]

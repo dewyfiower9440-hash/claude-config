@@ -86,7 +86,10 @@ def state_file(session: str) -> dict:
 
 
 # Under the gate every run has a folder of its own (run_all.GATE_WORK_ROOT); alone, as before.
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PB = WORK_ROOT / "_disc_d3"  # outside %TEMP%; test_discipline.py has its own
 rm_tree(PB)
 PB.mkdir(parents=True)

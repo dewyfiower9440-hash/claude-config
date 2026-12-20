@@ -38,3 +38,26 @@ jobs:
           $py = uv python find 3.13
           & $py -I tests/run_all.py
           if ($LASTEXITCODE -ne 0) { throw "quality gate failed" }
+
+  # linux-port (2026-12-20): the live configuration runs on Fedora Linux; the same gate on
+  # ubuntu. PowerShell-only cases are judged on the windows job (no PSScriptAnalyzer here).
+  hooks-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - name: Install Python and ruff
+        run: |
+          uv python install 3.13
+          uv tool install ruff==0.17.3
+          uv tool dir --bin >> "$GITHUB_PATH"
+      # As on windows: the guard expands ~/.c?aude on disk, so the folder must exist.
+      - name: Create the live configuration folder the guard tests expect
+        run: mkdir -p "$HOME/.claude/hooks" "$HOME/dev"
+      - name: Quality gate (same command as the local gate in CLAUDE.md)
+        env:
+          GATE_WORKERS: "4"
+        run: |
+          py="$(uv python find 3.13)"
+          "$py" -I tests/run_all.py

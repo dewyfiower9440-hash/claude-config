@@ -124,7 +124,9 @@ note = prompt(s, B)
 check(
     "X-T2 a new repository: its path, the approval notice and its main plan",
     (
-        os.path.normcase(str(B)) in os.path.normcase(note.replace("/", "\\")),
+        (os.path.normcase(str(B)) in os.path.normcase(note.replace("/", "\\")))
+        if os.name == "nt"
+        else str(B) in note,
         "승인은 이 저장소에 적용되지 않습니다" in note,
         "docs/plans/2026-11-02-beta.md" in note,
         "task:<id>" in note,

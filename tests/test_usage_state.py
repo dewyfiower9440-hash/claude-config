@@ -21,7 +21,10 @@ HERE = Path(__file__).resolve().parent
 HOOKS = HERE.parent / "hooks"
 TMP_ROOT = Path(os.environ.get("GATE_TMP_ROOT") or Path(__file__).resolve().parent)
 ROOT = TMP_ROOT / "_tmp_usage_state"
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_usage_state_proj"
 for p in (ROOT, PROJ):
     shutil.rmtree(p, ignore_errors=True)

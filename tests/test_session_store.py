@@ -20,6 +20,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # python -I drops the script's folder
 import inproc
+from _portable import LOCK_SOURCE, lock_byte, replace_fails, unlock_byte
 
 sys.stdout.reconfigure(
     errors="backslashreplace"
@@ -33,7 +34,10 @@ ROOT = TMP_ROOT / "_tmp_sstore"
 TMPD = ROOT / "tmp"
 STATE = TMPD / "claude-discipline"
 # Under the gate every run has a folder of its own (run_all.GATE_WORK_ROOT); alone, as before.
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_sstore_proj"  # outside %TEMP%: edits there are counted
 PROJ3 = WORK_ROOT / "_sstore_proj3"  # a second project with its own gate
 NOGATE = WORK_ROOT / "_sstore_nogate"  # no CLAUDE.md: no declared gate
@@ -121,19 +125,14 @@ def edit_post(
 
 def hold_lock(s: str) -> int:
     """Take the session lock from this test process (another hook holding it)."""
-    import msvcrt
-
     STATE.mkdir(parents=True, exist_ok=True)
     fd = os.open(STATE / f"{s}.lock", os.O_RDWR | os.O_CREAT)
-    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    lock_byte(fd)
     return fd
 
 
 def release_lock(fd: int) -> None:
-    import msvcrt
-
-    os.lseek(fd, 0, os.SEEK_SET)
-    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    unlock_byte(fd)
     os.close(fd)
 
 
@@ -338,10 +337,10 @@ check(
 # ---- S-T7 a lock holder that died does not block the next hook
 s = uuid.uuid4().hex
 hook("prompt", s, prompt_id="p", prompt="work")
-DIE = (
-    "import msvcrt, os, sys\n"
+DIE = LOCK_SOURCE + (
+    "import sys\n"
     "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)\n"
-    "msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)\n"
+    "lock_byte(fd)\n"
     "os._exit(0)\n"
 )
 subprocess.run([sys.executable, "-I", "-c", DIE, str(STATE / f"{s}.lock")], check=True)
@@ -1241,7 +1240,7 @@ check("S-T26 decision output fails: pre exit 2, stop exit 2", (rc_p, rc_s), (2, 
 # ---- S-T28 recovery cannot move the original aside: nothing changes, still refused
 s28 = uuid.uuid4().hex
 raw28 = broken_state(s28)
-with open(STATE / f"{s28}.json", "rb"):  # held open: the move (os.replace) fails
+with replace_fails(STATE / f"{s28}.json"):  # the move (os.replace) fails
     hook("prompt", s28, prompt_id="p", prompt="recover-state")
 check(
     "S-T28 recovery move fails: audited as failed, state unchanged, pre still denied",

@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -270,7 +271,39 @@ import tempfile
 
 HOME = os.path.expanduser("~").replace("\\", "/")
 CLAUDE = f"{HOME}/.claude"
-ELSEWHERE = "C:/dev/some-project"
+WIN = os.name == "nt"
+# The projects folder the guard protects by default: C:/dev on Windows, ~/dev elsewhere.
+DEV = "C:/dev" if WIN else f"{HOME}/dev"
+ELSEWHERE = f"{DEV}/some-project"
+# Cases that spell a Windows path (a drive, Git Bash's /c/, a backslash) or run cmd.exe or
+# PowerShell are judged on Windows only; elsewhere the same protections are checked with
+# the platform's own paths (the `if not WIN` additions to the R-T lists).
+_WIN_FORM = re.compile(
+    r"\b[A-Za-z]:[\\/]|(^|[\s'\"{(=,])/c(/|\b)|\\|\bcmd\s+/+c\b|%\w+%|\$env:",
+    re.IGNORECASE,
+)
+# ... and these, which rely on Git Bash's /tmp being the Windows temp folder.
+WINDOWS_ONLY = {
+    "S-T3 /tmp",
+    "S-T3 /tmp, written",
+    "S-T3 /tmp, removed",
+    "B15-T1 cd /tmp",
+    "B15-T2 state folder in a brace",
+}
+skipped = 0
+
+
+def windows_form(tool: str, ti: dict, cwd: str = "", label: str = "") -> bool:
+    """True (and counted) for a case to skip here: a Windows form on another platform."""
+    global skipped
+    if WIN:
+        return False
+    text = " ".join(str(v) for v in ti.values()) + " " + cwd
+    hit = tool == "PowerShell" or label in WINDOWS_ONLY or bool(_WIN_FORM.search(text))
+    skipped += hit
+    return hit
+
+
 TMP = tempfile.gettempdir().replace("\\", "/")
 REVIEWER, AUDITOR, RUNNER = "code-reviewer", "security-auditor", "test-runner"
 VERIFIER = "result-verifier"  # c80-followup step 5
@@ -593,6 +626,8 @@ M_CASES: list[tuple[str, tuple[str, dict], str | None, str, str]] = [
     ),
 ]
 for label, (tool, ti), agent, cwd, want in M_CASES:
+    if windows_form(tool, ti, cwd, label):
+        continue
     got = answer(tool, ti, agent, cwd)
     ok = got == want
     fails += not ok
@@ -1127,6 +1162,8 @@ S_CASES = [
     ),
 ]
 for label, (tool, ti), want in S_CASES:
+    if windows_form(tool, ti, "", label):
+        continue
     got = answer(tool, ti, None, ELSEWHERE)
     ok = got == want
     fails += not ok
@@ -1443,6 +1480,8 @@ print(
     "B15-T2 brace_alternatives: 100 alternatives are cut at 64",
 )
 for label, (tool, ti), agent, cwd, want in B15_CASES:
+    if windows_form(tool, ti, cwd, label):
+        continue
     got = answer(tool, ti, agent, cwd)
     ok = got == want
     fails += not ok
@@ -1451,7 +1490,9 @@ for label, (tool, ti), agent, cwd, want in B15_CASES:
 # ---- devenv-final 16: the review's reproduction inputs (2026-11-18). Each ran through the
 # guard as it was and came back "allow"; `want` is what the guard must answer. With them,
 # as many ordinary commands that must stay allowed.
-HOME_MSYS = "/" + HOME[0].lower() + HOME[2:]  # C:/Users/x -> /c/Users/x
+HOME_MSYS = (
+    "/" + HOME[0].lower() + HOME[2:] if WIN else HOME
+)  # C:/Users/x -> /c/Users/x
 HOME_WIN = HOME.replace("/", "\\")
 R_DENY = [
     # recursive deletes of the home, a drive root or the projects folder, however spelled
@@ -1490,6 +1531,13 @@ R_DENY = [
     sh("python -m keyring get svc user"),
     sh("uv run keyring get svc user"),
     sh("keyring get svc user"),
+    # linux-port: what holds credentials on Linux in place of the Credential Manager
+    sh("secret-tool lookup service gh"),
+    sh("pass show github/token"),
+    sh("pass github/token"),
+    ("Read", {"file_path": f"{HOME}/.config/gh/hosts.yml"}),
+    sh("cat ~/.config/gh/hosts.yml"),
+    ("Read", {"file_path": f"{HOME}/.np" + "mrc"}),
 ]
 R_DENY_IN_CLAUDE = [  # run with ~/.claude as the session's folder
     sh("cat disc*/key"),
@@ -1556,6 +1604,11 @@ R_ALLOW = [
     sh("ls src/*.py"),
     sh("gh auth status"),
     sh("git credential-cache exit"),
+    sh(
+        "echo pass tests/a.py"
+    ),  # linux-port: `pass` as a word is not the password store
+    sh("pass ls"),
+    sh("pass find github"),
     sh("uv run pytest -q"),
     sh("python -m pytest tests -q"),
     ("Grep", {"pattern": "x", "path": f"{CLAUDE}/hooks", "glob": "*.py"}),
@@ -1569,6 +1622,29 @@ R_ALLOW = [
     sh(f"cat {CLAUDE}/hooks/guard.py"),
     sh(f"git -C {CLAUDE} merge --ff-only devenv-final"),
 ]
+# linux-port review: what holds or prints credentials on Linux, and the secrets folder of
+# the projects (~/dev/secrets; C:/dev/secrets before), on every platform.
+R_DENY += [
+    sh("secret-tool search --all service gh"),
+    sh("EDITOR=cat pass edit github/token"),
+    sh("cat /proc/self/environ"),
+    sh("tr '\\0' '\\n' < /proc/$PPID/environ"),
+    sh("cat ~/dev/secrets/upbit.env"),
+    ("Read", {"file_path": f"{HOME}/dev/secrets/coinalyze.env"}),
+]
+if not WIN:  # the POSIX spellings of the Windows-only cases above
+    _TEMP_ROOT = tempfile.gettempdir()
+    R_DENY += [
+        sh("rm -rf ~/dev"),
+        sh("rm -rf ~/dev/"),
+        sh("rm -rf $HOME/dev/*"),
+        sh("rm -rf {~,~/dev}"),
+        sh(f"rm -rf {HOME}/dev"),
+        sh("nice -n 5 rm -rf ~/dev"),
+        sh(f"cat {_TEMP_ROOT}/claude-discipline/x.json"),
+    ]
+    R_ASK += [sh("find ~/dev -delete")]
+    R_ALLOW += [sh("rm -rf ~/dev/proj/dist"), sh("cd ~/dev/proj && rm -rf .venv")]
 for group, cases, cwd, want in (
     ("R-T1", R_DENY, ELSEWHERE, "deny"),
     ("R-T2", R_DENY_IN_CLAUDE, CLAUDE, "deny"),
@@ -1577,6 +1653,8 @@ for group, cases, cwd, want in (
     ("R-T5", R_ALLOW, ELSEWHERE, "allow"),
 ):
     for tool, ti in cases:
+        if windows_form(tool, ti, cwd):
+            continue
         got = answer(tool, ti, None, cwd)
         ok = got == want
         fails += not ok
@@ -2023,6 +2101,8 @@ H3_CASES: list[tuple[str, tuple[str, dict], str | None, str]] = [
     ("H3-S6 check-ignore of a glob stays a listing", sh("git check-ignore * .* | xargs cat"), None, "deny"),
 ]  # fmt: skip
 for label, (tool, ti), agent, want in H3_CASES:
+    if windows_form(tool, ti, "", label):
+        continue
     got = answer(tool, ti, agent, ELSEWHERE)
     ok = got == want
     fails += not ok
@@ -2325,5 +2405,7 @@ for label, (tool, ti), want in (
     ok = got == want
     fails += not ok
     print(("OK  " if ok else "FAIL"), label, "->", got, "" if ok else f"(want {want})")
+if not WIN:
+    print(f"     {skipped} cases spell Windows paths or shells: judged on Windows only")
 print("FAILURES:", fails)
 sys.exit(1 if fails else 0)

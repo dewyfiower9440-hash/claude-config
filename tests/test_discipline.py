@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # python -I drops the script's folder
 import inproc
+from _portable import link_dir, unlink_dir
 
 HOOK = str(Path(__file__).resolve().parent.parent / "hooks" / "discipline.py")
 # Plan approvals made by these tests go to an isolated store, never the real one.
@@ -68,7 +70,10 @@ def edit(session: str, path: str, old: str, new: str, mode: str = "pre") -> dict
 
 # Paths outside %TEMP% so they are not ignored.
 # Under the gate every run has a folder of its own (run_all.GATE_WORK_ROOT); alone, as before.
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = (WORK_ROOT / "_disc_test_project").as_posix()
 
 # ---- weakening
@@ -899,11 +904,7 @@ subprocess.run(
 PLAIN_C = TMP / "plainC"
 PLAIN_C.mkdir()
 LINK = TMP / "link-to-repoA"
-subprocess.run(
-    ["cmd", "/c", "mklink", "/J", str(LINK), str(REPO_A)],
-    capture_output=True,
-    check=True,
-)
+link_dir(LINK, REPO_A)
 
 
 def classes_run(root: Path, sixth: str) -> tuple[str | None, str | None]:
@@ -1228,39 +1229,58 @@ check(
 sys.path.insert(0, str(Path(HOOK).parent))
 import discipline as _d
 
-check(
-    "D2 a UNC path under %TEMP% is never scratch (git cannot judge it)",
-    _d.ignored_path(
-        {}, "\\\\localhost\\C$\\Users\\u\\AppData\\Local\\Temp\\nothere\\a.py", "C:\\"
-    ),
-    False,
-)
-_real = _d.os.path.realpath
-
-
-def _no_io(p: str) -> str:  # a stalled share: realpath must not even be reached
-    raise AssertionError(f"realpath called for {p}")
-
-
-_d.os.path.realpath = _no_io
-try:
+if os.name == "nt":  # UNC paths exist on Windows only
     check(
-        "D2 UNC and non-ignorable paths are decided before any link resolution (no share I/O)",
-        (
-            _d.ignored_path(
-                {}, "\\\\deadhost\\share\\AppData\\Local\\Temp\\a.py", "C:\\"
-            ),
-            _d.ignored_path({}, "C:/dev/project/src/a.py", "C:\\"),
+        "D2 a UNC path under %TEMP% is never scratch (git cannot judge it)",
+        _d.ignored_path(
+            {},
+            "\\\\localhost\\C$\\Users\\u\\AppData\\Local\\Temp\\nothere\\a.py",
+            "C:\\",
         ),
-        (False, False),
+        False,
     )
-finally:
-    _d.os.path.realpath = _real
+    _real = _d.os.path.realpath
+
+    def _no_io(p: str) -> str:  # a stalled share: realpath must not even be reached
+        raise AssertionError(f"realpath called for {p}")
+
+    _d.os.path.realpath = _no_io
+    try:
+        check(
+            "D2 UNC and non-ignorable paths are decided before any link resolution (no share I/O)",
+            (
+                _d.ignored_path(
+                    {}, "\\\\deadhost\\share\\AppData\\Local\\Temp\\a.py", "C:\\"
+                ),
+                _d.ignored_path({}, "C:/dev/project/src/a.py", "C:\\"),
+            ),
+            (False, False),
+        )
+    finally:
+        _d.os.path.realpath = _real
+
 check(
     "D2 a %TEMP% path that cannot be inspected (embedded NUL) is not taken as scratch",
     _d.ignored_path({}, str(TMP / "plainC" / "a\0b" / "x.py"), "C:\\"),
     False,
 )
+# linux-port review: a temp root of / or of the home would make every path (or all of
+# the home) scratch; it is not taken, /tmp and /var/tmp still are.
+if os.name != "nt":
+    check(
+        "T-T1 a temp root of / or of the home is ignored; a real one is taken",
+        [
+            bool(re.match(_d.temp_pattern(root), path))
+            for root, path in (
+                ("/", "/home/u/dev/qr-data/x"),
+                (_d.os.path.expanduser("~"), _d.os.path.expanduser("~/dev/x")),
+                ("/", "/tmp/x"),
+                ("/scratch/t", "/scratch/t/x"),
+                ("/scratch/t", "/scratch/tx/y"),
+            )
+        ],
+        [False, False, True, True, False],
+    )
 # devenv-final 13: Claude's own folders are the ones under the home's .claude, not any
 # folder of a project that happens to be named like them.
 _HOME = _d.os.path.expanduser("~")
@@ -1338,9 +1358,7 @@ check(
 )
 shutil.rmtree(WT_X, ignore_errors=True)
 subprocess.run(["git", "worktree", "prune"], cwd=REPO_A, check=False)
-subprocess.run(
-    ["cmd", "/c", "rmdir", str(LINK)], capture_output=True, check=False
-)  # junction only
+unlink_dir(LINK)  # the link only, never its target
 subprocess.run(
     ["git", "worktree", "remove", "--force", str(WT_B)], cwd=REPO_A, check=False
 )

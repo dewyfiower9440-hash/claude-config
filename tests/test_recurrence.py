@@ -28,7 +28,10 @@ ROOT = TMP_ROOT / "_tmp_recurrence"
 # The SessionStart hook lists the vault's knowledge notes: never this machine's real ones.
 os.environ["CLAUDE_VAULT_KNOWLEDGE"] = "0"
 # Under the gate every run has a folder of its own (run_all.GATE_WORK_ROOT); alone, as before.
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_recur_proj"
 OTHER = WORK_ROOT / "_recur_other"
 for p in (ROOT, PROJ, OTHER):

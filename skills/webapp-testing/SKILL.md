@@ -1,6 +1,6 @@
 ---
 name: webapp-testing
-description: Check a local web application's UI with a re-runnable Python Playwright script - start its dev server(s), drive the page, capture screenshots and console logs, assert what the user sees (e.g. a dashboard under C:\dev after a change). Use when the check should be repeatable or kept as a script. Not for one-off interactive browsing or exploring a site (the playwright MCP tools or Claude in Chrome), and not for pages on the internet.
+description: Check a local web application's UI with a re-runnable Python Playwright script - start its dev server(s), drive the page, capture screenshots and console logs, assert what the user sees (e.g. a dashboard under ~/dev after a change). Use when the check should be repeatable or kept as a script. Not for one-off interactive browsing or exploring a site (the playwright MCP tools or Claude in Chrome), and not for pages on the internet.
 license: Complete terms in LICENSE.txt
 ---
 

@@ -1,4 +1,4 @@
-"""Windows toast notifications.
+"""Notifications: a Windows toast; elsewhere `notify-send` when the desktop has one.
 
 Usage (hook command argument):
   notify.py start   -> UserPromptSubmit: remember when the turn started
@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -59,7 +60,19 @@ def should_toast_on_stop(block_reason: str | None, elapsed: float | None) -> boo
     return elapsed is not None and elapsed >= LONG_TURN_SECONDS
 
 
-def toast(title: str, body: str) -> None:
+def toast_command(
+    title: str,
+    body: str,
+    os_name: str,
+    which: Callable[[str], str | None],
+) -> list[str] | None:
+    """The command that shows the notification: a PowerShell toast on Windows; elsewhere
+    `notify-send` when there is one (a desktop), else None (a server: nothing to show)."""
+    if os_name != "nt":
+        program = which("notify-send")
+        if not program:
+            return None
+        return [program, "--app-name=Claude Code", "--", title, body]
     esc = toast_text
     ps = f"""
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
@@ -69,18 +82,26 @@ $x.LoadXml('<toast><visual><binding template="ToastGeneric"><text>{esc(title)}</
 $appId = '{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show([Windows.UI.Notifications.ToastNotification]::new($x))
 """
-    import subprocess  # lazy: only toasts need it
+    return [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        ps,
+    ]
 
+
+def toast(title: str, body: str) -> None:
+    import shutil  # lazy: only toasts need these
+    import subprocess
+
+    command = toast_command(title, body, os.name, shutil.which)
+    if command is None:
+        return
     subprocess.Popen(
-        [
-            "powershell",
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            ps,
-        ],
+        command,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

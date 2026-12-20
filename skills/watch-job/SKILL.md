@@ -8,7 +8,7 @@ argument-hint: <the command or job, and what "done" means>
 
 Job: `$ARGUMENTS`
 
-In session c80ac8d8 the user asked "확인해봐" about 14 times while long measurements ran unwatched. A job that runs longer than about 10 minutes (an initial threshold; re-tune it from the session monitor's `long_checks` and `run_minutes` in its report, `C:\dev\work\monitor`) is started so that the session learns of its end by itself.
+In session c80ac8d8 the user asked "확인해봐" about 14 times while long measurements ran unwatched. A job that runs longer than about 10 minutes (an initial threshold; re-tune it from the session monitor's `long_checks` and `run_minutes` in its report, `~/dev/work/monitor`) is started so that the session learns of its end by itself.
 
 ## 1. Before starting
 - Say in one line what the job does, how long it should take (from an earlier run, the input size, or "unknown"), and where its output goes (a log file, an output file, a row count).

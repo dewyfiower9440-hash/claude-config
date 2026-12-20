@@ -24,13 +24,18 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # python -I drops the script's folder
 import inproc
+from _portable import WINDOWS as WIN
+from _portable import wp
 
 sys.stdout.reconfigure(errors="backslashreplace")
 HERE = Path(__file__).resolve().parent
 HOOKS = HERE.parent / "hooks"
 TMP_ROOT = Path(os.environ.get("GATE_TMP_ROOT") or Path(__file__).resolve().parent)
 ROOT = TMP_ROOT / "_tmp_commit_review"
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_commit_review_proj"
 for p in (ROOT, PROJ):
     shutil.rmtree(p, ignore_errors=True)
@@ -97,12 +102,12 @@ check(
     [
         norm(commits("git -C /c/dev/x commit -m y", "bash", HERE_CWD)),
         norm(commits("git -C ~/proj commit -m y", "bash", HERE_CWD)),
-        norm(commits("git -C D:/w commit -m y", "bash", HERE_CWD)),
+        norm(commits(f"git -C {wp('D:/w')} commit -m y", "bash", HERE_CWD)),
     ],
-    [
-        [os.path.normcase(os.path.normpath("C:/dev/x"))],
+    [  # /c/dev/x is Git Bash's C:/dev/x on Windows only
+        [os.path.normcase(os.path.normpath(wp("C:/dev/x") if WIN else "/c/dev/x"))],
         [HOME_DIR],
-        [os.path.normcase(os.path.normpath("D:/w"))],
+        [os.path.normcase(os.path.normpath(wp("D:/w")))],
     ],
 )
 check(

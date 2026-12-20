@@ -248,7 +248,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/guard.py",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/guard.py",
             "timeout": 15,
             "onFailure": "block"
           }
@@ -259,7 +259,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/discipline.py pre",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py pre",
             "timeout": 30,
             "onFailure": "block"
           }
@@ -272,7 +272,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/discipline.py post",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py post",
             "timeout": 150
           }
         ]
@@ -283,7 +283,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/notify.py start",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/notify.py start",
             "timeout": 5
           }
         ]
@@ -292,7 +292,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/discipline.py prompt",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py prompt",
             "timeout": 30
           }
         ]
@@ -303,7 +303,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/notify.py stop",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/notify.py stop",
             "timeout": 10
           }
         ]
@@ -312,7 +312,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/discipline.py stop",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py stop",
             "timeout": 60
           }
         ]
@@ -323,7 +323,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/notify.py attn",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/notify.py attn",
             "timeout": 10
           }
         ]
@@ -335,7 +335,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/discipline.py fail",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py fail",
             "timeout": 60
           }
         ]
@@ -346,7 +346,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/discipline.py agent-start",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py agent-start",
             "timeout": 30
           }
         ]
@@ -357,7 +357,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/discipline.py agent-stop",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py agent-stop",
             "timeout": 30
           }
         ]
@@ -368,7 +368,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/handoff.py end",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/handoff.py end",
             "timeout": 5
           }
         ]
@@ -379,7 +379,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "powershell -NoProfile -NonInteractive -Command \"if (-not (Test-Path -LiteralPath 'C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe')) { '[harness] WARNING: hook interpreter missing (C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe). All Python hooks (guard, discipline, format_lint, notify, session_context) are silently disabled. Tell the user and fix the interpreter path in ~/.claude/settings.json (uv python list --only-installed).' }\"",
+            "command": "test -x /home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 || echo '[harness] WARNING: hook interpreter missing (/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13). All Python hooks (guard, discipline, format_lint, notify, session_context) are silently disabled. Tell the user and fix the interpreter path in ~/.claude/settings.json (uv python list --only-installed; then hooks/render_settings.py).'",
             "timeout": 15
           }
         ]
@@ -389,7 +389,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/user/AppData/Roaming/uv/python/cpython-3.13.5-windows-x86_64-none/python.exe -I C:/Users/user/.claude/hooks/session_context.py",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/session_context.py",
             "timeout": 15
           }
         ]
@@ -408,7 +408,7 @@
       "### Org-wide",
       "**Organization**: None configured",
       "**Cloud provider(s)**: None configured",
-      "**Repository visibility**: private. Working repositories are GitHub private repos of dewyfiower9440-hash: claude-config (~/.claude), dev-tools (C:\\dev\\tools), scaffold-ci-check, and future C:\\dev\\<project> repos",
+      "**Repository visibility**: private. Working repositories are GitHub private repos of dewyfiower9440-hash: claude-config (~/.claude), dev-tools (~/dev/tools), scaffold-ci-check, and future ~/dev/<project> repos",
       "**Internal sharing / snippet hosting**: None configured — treat public paste/gist services as outside the trust boundary",
       "**Secrets management**: None configured",
       "**Default / protected branches**: main is the default branch of every repository; solo workflow commits directly to main; force-push is never allowed",
@@ -427,7 +427,7 @@
       "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries `prod` or `production` as a whole word or name segment",
       "### User-specific",
       "**Primary use of Claude Code**: software development",
-      "**Trusted repo**: C:\\ itself is not a git repository. Trusted working repositories: ~/.claude (origin dewyfiower9440-hash/claude-config), C:\\dev\\tools (origin dewyfiower9440-hash/dev-tools), and project repositories under C:\\dev\\<project>",
+      "**Trusted repo**: / itself is not a git repository. Trusted working repositories: ~/.claude (origin dewyfiower9440-hash/claude-config), ~/dev/tools (origin dewyfiower9440-hash/dev-tools), and project repositories under ~/dev/<project>",
       "**Org-specific CLIs**: None configured"
     ]
   }

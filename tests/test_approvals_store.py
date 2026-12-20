@@ -566,7 +566,10 @@ check(
 # ---- T20/T21 write failure: StoreWriteFailed, previous store kept
 s = fresh()
 s.update(lambda rs: ap.issue(rs, r, NOW))
-os.chmod(s.path, stat.S_IREAD)  # readable, but replacing it fails (Windows read-only)
+# readable, but replacing it fails (Windows: a read-only file; elsewhere: its folder)
+_locked = s.path if os.name == "nt" else s.path.parent
+_mode = _locked.stat().st_mode
+os.chmod(_locked, stat.S_IREAD | (0 if os.name == "nt" else stat.S_IEXEC))
 check(
     "T20 write failure surfaces as StoreWriteFailed",
     raises(
@@ -582,7 +585,7 @@ check(
     s.load().records[r["approval_id"]]["state"],
     "ACTIVE",
 )
-os.chmod(s.path, stat.S_IREAD | stat.S_IWRITE)
+os.chmod(_locked, _mode)
 
 # ---- T16 / T17 concurrency between processes (lock held by the test, then released)
 HELPER = r"""

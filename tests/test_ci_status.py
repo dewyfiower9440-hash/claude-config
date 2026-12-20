@@ -21,6 +21,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # python -I drops the script's folder
 import inproc
+from _portable import python_shim
 
 HERE = Path(__file__).resolve().parent
 HOOK = HERE.parent / "hooks" / "discipline.py"
@@ -97,10 +98,7 @@ SHA = git(REPO, "rev-parse", "HEAD")
 
 FAKE_BIN = WORK / "bin"
 FAKE_BIN.mkdir()
-(FAKE_BIN / "gh.cmd").write_text(
-    f'@echo off\r\n"{sys.executable}" -I "{HERE / "fake_gh.py"}" %*\r\n',
-    encoding="utf-8",
-)
+python_shim(FAKE_BIN, "gh", HERE / "fake_gh.py")
 SCENARIO = WORK / "scenario.json"
 # The hook's approval store and its witness: this run's own, never the real ~/.claude ones.
 os.environ["CLAUDE_DISCIPLINE_HOME"] = str(WORK / "home")
@@ -461,14 +459,15 @@ check(
     {TOP: ("acme/demo", "main")},
 )
 
-s = locally_verified()
-msys = "/" + str(REPO)[0].lower() + str(REPO)[2:].replace("\\", "/")
-bash(s, f"git -C {msys} push origin main", cwd=OTHER)
-check(
-    "`git -C /c/...` (Git Bash path) -> resolved",
-    pushed(s),
-    {TOP: ("acme/demo", "main")},
-)
+if os.name == "nt":  # Git Bash drive paths exist on Windows only
+    s = locally_verified()
+    msys = "/" + str(REPO)[0].lower() + str(REPO)[2:].replace("\\", "/")
+    bash(s, f"git -C {msys} push origin main", cwd=OTHER)
+    check(
+        "`git -C /c/...` (Git Bash path) -> resolved",
+        pushed(s),
+        {TOP: ("acme/demo", "main")},
+    )
 
 s = locally_verified()
 bash(s, "git -C ../repo push origin main", cwd=OTHER)

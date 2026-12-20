@@ -191,7 +191,9 @@ def ts_file(path: Path, cwd: Path) -> list[str]:
 
 
 def ps_file(path: Path, cwd: Path) -> list[str]:
-    powershell = which_outside("powershell", path.parent, cwd)
+    powershell = which_outside("powershell", path.parent, cwd) or which_outside(
+        "pwsh", path.parent, cwd
+    )  # Windows PowerShell; PowerShell 7 elsewhere (none: the file is not analysed)
     if not powershell:
         return []
     quoted = str(path).replace("'", "''")

@@ -281,28 +281,36 @@ WORKFLOW = (HERE.parent / ".github" / "workflows" / "ci.yml").read_text(
     encoding="utf-8"
 )
 ci_workers = re.findall(r'^\s*GATE_WORKERS:\s*"?([^"\s#]+)"?', WORKFLOW, re.MULTILINE)
+# linux-port: one job per platform; each sets its own values.
+CI_RUNNERS = re.findall(r"^\s*runs-on:\s*(\S+)", WORKFLOW, re.MULTILINE)
+JOBS = len(CI_RUNNERS)
 check(
-    "the CI workflow sets GATE_WORKERS once, to a number the runner accepts, not above "
-    "the local default, and still runs the gate command itself",
+    "linux-port: the gate runs on windows and on ubuntu",
+    sorted(CI_RUNNERS),
+    ["ubuntu-latest", "windows-latest"],
+)
+check(
+    "the CI workflow sets GATE_WORKERS once per job, to a number the runner accepts, "
+    "not above the local default, and still runs the gate command itself",
     (
         len(ci_workers),
         [run_all.workers_from_env({"GATE_WORKERS": v}) for v in ci_workers],
         all(v.isdigit() and int(v) <= run_all.DEFAULT_WORKERS for v in ci_workers),
         "-I tests/run_all.py" in WORKFLOW,
     ),
-    (1, [4], True, True),
+    (JOBS, [4] * JOBS, True, True),
 )
 # devenv-final 6: CI must lint with the ruff the gate uses here, and must not run on
 # whatever a tag points at today.
 RUFF_TOML = (HERE.parent / "ruff.toml").read_text(encoding="utf-8")
 pinned = re.findall(r'^required-version\s*=\s*"==([\d.]+)"', RUFF_TOML, re.MULTILINE)
 check(
-    "G-T13 ruff.toml pins one ruff version and CI installs exactly that one",
+    "G-T13 ruff.toml pins one ruff version and every CI job installs exactly that one",
     (len(pinned), re.findall(r"uv tool install ruff==([\d.]+)\s", WORKFLOW)),
-    (1, pinned),
+    (1, pinned * JOBS),
 )
 check(
-    "G-T13 every action is pinned to a commit, the job has a time limit, runs are "
+    "G-T13 every action is pinned to a commit, every job has a time limit, runs are "
     "grouped per branch",
     (
         [
@@ -313,7 +321,7 @@ check(
         re.findall(r"^\s*timeout-minutes:\s*(\d+)", WORKFLOW, re.MULTILINE),
         "concurrency:" in WORKFLOW,
     ),
-    ([], ["30"], True),
+    ([], ["30"] * JOBS, True),
 )
 # devenv-final 31: the corpus replay runs when the guard differs from the released one
 import test_guard_corpus as corpus

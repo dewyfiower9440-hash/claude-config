@@ -35,7 +35,8 @@ import approvals as ap
 from shellwrites import write_targets
 
 fails = 0
-CWD = "C:\\work\\proj"
+WIN = os.name == "nt"
+CWD = "C:\\work\\proj" if WIN else "/work/proj"
 
 
 def check(name: str, got: object, want: object) -> None:
@@ -58,9 +59,11 @@ def targets(
     return [p.replace("\\", "/") for p in paths], unresolved
 
 
-P = "C:/work/proj"
+P = "C:/work/proj" if WIN else "/work/proj"
 HOMEDIR = os.path.expanduser("~").replace("\\", "/")
 TEMPDIR = tempfile.gettempdir().replace("\\", "/")
+# Cases about Windows path spellings, checked on Windows only.
+WINDOWS_PATHS = {"W-T5 absolute Windows path", "W-T16 comma list without spaces"}
 for name, command, dialect, want in (
     ("W-T1 >", "echo hi > out.txt", "bash", ([f"{P}/out.txt"], 0)),
     ("W-T1 >> with a quoted path", 'cat a >> "b c.txt"', "bash", ([f"{P}/b c.txt"], 0)),
@@ -171,7 +174,7 @@ for name, command, dialect, want in (
         "W-T5 Git Bash drive path",
         "echo x > /c/dev/x.txt",
         "bash",
-        (["C:/dev/x.txt"], 0),
+        (["C:/dev/x.txt" if WIN else "/c/dev/x.txt"], 0),  # Git Bash only
     ),
     ("W-T5 home", "echo x > ~/x.txt", "bash", ([f"{HOMEDIR}/x.txt"], 0)),
     (
@@ -250,7 +253,7 @@ for name, command, dialect, want in (
         "W-T15 /tmp is the temp folder",
         "echo x > /tmp/x.txt",
         "bash",
-        ([f"{TEMPDIR}/x.txt"], 0),
+        ([f"{TEMPDIR if WIN else '/tmp'}/x.txt"], 0),  # Git Bash maps /tmp
     ),
     ("W-T15 /dev/* is no file", "a > /dev/fd/2; b 2> /dev/stderr", "bash", ([], 0)),
     ("W-T15 >& file", "a >& both.log; b 2>&1", "bash", ([f"{P}/both.log"], 0)),
@@ -332,6 +335,8 @@ for name, command, dialect, want in (
         ([], 0),
     ),
 ):
+    if name in WINDOWS_PATHS and not WIN:
+        continue  # a drive letter and a backslash separator mean nothing elsewhere
     check(name, targets(command, dialect), want)
 
 # ---- the hook itself

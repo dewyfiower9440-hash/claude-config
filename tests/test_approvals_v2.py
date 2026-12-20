@@ -1098,7 +1098,10 @@ for name, change in (
 v2_save()
 s, p = v2_approve()
 aid = (state_of(s).get("approval") or {}).get("approval_id")
-os.chmod(V2HOME / ap.STORE_NAME, stat.S_IREAD)
+# Replacing the store fails: Windows: a read-only file; elsewhere: a read-only folder.
+_locked = V2HOME / ap.STORE_NAME if os.name == "nt" else V2HOME
+_mode = _locked.stat().st_mode
+os.chmod(_locked, stat.S_IREAD | (0 if os.name == "nt" else stat.S_IEXEC))
 sr, pr = v2_prompt("revoke task:widget")
 check(
     "T20 failed revocation reported as not global",
@@ -1110,7 +1113,7 @@ check(
     v2_store().load().records[aid]["state"],
     "ACTIVE",
 )
-os.chmod(V2HOME / ap.STORE_NAME, stat.S_IREAD | stat.S_IWRITE)
+os.chmod(_locked, _mode)
 
 # ---- T21 / T9 corrupt store: every protected write and issuance refused
 good = (V2HOME / ap.STORE_NAME).read_bytes()

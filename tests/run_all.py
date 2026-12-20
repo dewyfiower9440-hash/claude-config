@@ -19,6 +19,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -90,6 +91,8 @@ TESTS = [
     "test_state_gc",
     "test_usage",
     "test_redact",
+    "test_notify",
+    "test_render_settings",
     "test_ledger",
     "test_task_switch",
     "test_prompt_approval",
@@ -141,9 +144,12 @@ MEASURED_S = {
     "test_risk": 58,
     "test_review_binding": 49,
 }
+# Where a run's `_gate-<pid>-*` folder is made (see run_tests): the projects folder, outside
+# the temp folder (C:/dev on Windows, ~/dev elsewhere; CLAUDE_DEV_ROOT overrides both).
 WORK_PARENT = Path(
-    "C:/dev"
-)  # where a run's `_gate-<pid>-*` folder is made (see run_tests)
+    os.environ.get("CLAUDE_DEV_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 VERDICT = "FAILURES: 0"  # the line every module prints last when all its checks passed
 TIMED_OUT = -9  # run_one's exit code for a module ended at its time limit
 KILL_WAIT_S = 15
@@ -165,8 +171,11 @@ def end_tree(p: subprocess.Popen[str]) -> None:
             )
         except (OSError, subprocess.TimeoutExpired):  # then at least the module itself
             p.kill()
-    else:
-        p.kill()
+    else:  # the module leads its own process group (run_one): end the whole group
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:  # the group is gone already; at least the module itself
+            p.kill()
 
 
 def run_one(
@@ -185,6 +194,8 @@ def run_one(
         text=True,
         encoding="utf-8",
         errors="replace",
+        start_new_session=os.name
+        != "nt",  # its own group, so end_tree reaches children
     )
     try:
         out, err = p.communicate(timeout=limit)
@@ -354,6 +365,9 @@ def run_tests(names: list[str], workers: int, tests_dir: Path = ROOT / "tests") 
         "TMPDIR": temp,
         "GATE_WORK_ROOT": work,
         "GATE_TMP_ROOT": inside,
+        # the hooks the modules start record open sessions here, never in the real
+        # ~/.claude/state/handoff (linux-port: a gate run had left files there)
+        "CLAUDE_HANDOFF_HOME": os.path.join(temp, "handoff"),
     }
     python = module_python()
     print(f"modules run on {python}")

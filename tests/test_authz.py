@@ -362,14 +362,15 @@ check(
     (notebook(s, p, E, REPO / "src" / "n.ipynb"), notebook(s, p, E, REPO / "n.ipynb")),
     ("allow", "deny"),
 )
-s, p = session(W)
-n_before = len(observed())
-UNC = "\\\\nohost.invalid\\share\\x.py"
-check(
-    "Z-T19 warn: a UNC path is observed as data without being resolved",
-    (decision(s, p, W, UNC), [r.get("class") for r in observed()[n_before:]]),
-    ("allow", ["data"]),
-)
+if os.name == "nt":  # UNC paths exist on Windows only
+    s, p = session(W)
+    n_before = len(observed())
+    UNC = "\\\\nohost.invalid\\share\\x.py"
+    check(
+        "Z-T19 warn: a UNC path is observed as data without being resolved",
+        (decision(s, p, W, UNC), [r.get("class") for r in observed()[n_before:]]),
+        ("allow", ["data"]),
+    )
 
 OBSERVE.unlink()
 OBSERVE.mkdir()  # the log cannot be written
@@ -680,26 +681,38 @@ check(
     ),
 )
 _real = str(REPO / "src" / "x.py")
-check(
-    "Z-T32 a path in the repository under other spellings: device prefixes, a share, "
-    "slashes, letter case; a volume or object name cannot be told and counts as inside; "
-    "another folder on the disk does not",
-    (
-        d._in_repository("\\\\?\\" + _real, _base),
-        d._in_repository("\\\\.\\" + _real, _base),
-        d._in_repository("//?/" + _real.replace("\\", "/"), _base),
-        d._in_repository("\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\x.py", _base),
-        d._in_repository("\\\\?\\UNC\\server\\share\\x.py", _base),
-        d._in_repository("\\\\server\\share\\x.py", _base),
-        d._in_repository(_real.upper(), _base),
-        d._in_repository(_real.replace("\\", "/"), _base),
-        d._in_repository(str(TMP_ROOT.parent.parent / "elsewhere.py"), _base),
-        d._in_repository(
-            "\\\\?\\" + str(TMP_ROOT.parent.parent / "elsewhere.py"), _base
+if os.name == "nt":  # device prefixes, shares and letter case are Windows spellings
+    check(
+        "Z-T32 a path in the repository under other spellings: device prefixes, a share, "
+        "slashes, letter case; a volume or object name cannot be told and counts as inside; "
+        "another folder on the disk does not",
+        (
+            d._in_repository("\\\\?\\" + _real, _base),
+            d._in_repository("\\\\.\\" + _real, _base),
+            d._in_repository("//?/" + _real.replace("\\", "/"), _base),
+            d._in_repository("\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\x.py", _base),
+            d._in_repository("\\\\?\\UNC\\server\\share\\x.py", _base),
+            d._in_repository("\\\\server\\share\\x.py", _base),
+            d._in_repository(_real.upper(), _base),
+            d._in_repository(_real.replace("\\", "/"), _base),
+            d._in_repository(str(TMP_ROOT.parent.parent / "elsewhere.py"), _base),
+            d._in_repository(
+                "\\\\?\\" + str(TMP_ROOT.parent.parent / "elsewhere.py"), _base
+            ),
         ),
-    ),
-    (True, True, True, True, True, True, True, True, False, False),
-)
+        (True, True, True, True, True, True, True, True, False, False),
+    )
+else:
+    check(
+        "Z-T32 a path in the repository under other spellings: doubled slashes and `..`;"
+        " another folder on the disk does not count",
+        (
+            d._in_repository(_real.replace("/src/", "//src/"), _base),
+            d._in_repository(str(REPO / "other" / ".." / "src" / "x.py"), _base),
+            d._in_repository(str(TMP_ROOT.parent.parent / "elsewhere.py"), _base),
+        ),
+        (True, True, False),
+    )
 import planscope
 
 check(

@@ -222,7 +222,10 @@ import inproc
 
 TMP_ROOT = Path(os.environ.get("GATE_TMP_ROOT") or Path(__file__).resolve().parent)
 ROOT = TMP_ROOT / "_tmp_inline_patch"
-WORK_ROOT = Path(os.environ.get("GATE_WORK_ROOT", "C:/dev"))
+WORK_ROOT = Path(
+    os.environ.get("GATE_WORK_ROOT")
+    or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
+)
 PROJ = WORK_ROOT / "_inline_patch_proj"
 for p in (ROOT, PROJ):
     shutil.rmtree(p, ignore_errors=True)

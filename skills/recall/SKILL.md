@@ -1,6 +1,6 @@
 ---
 name: recall
-description: Look up what the Obsidian vault (C:\dev\vault\notes) already holds on a topic - knowledge notes first (problems with their cause, patch and verification; decisions), then past session notes - and answer with the notes named and dated. Use when the user says recall, "전에 이런 적 있었나", "보관함에서 찾아봐", or asks what was done or decided before about something. Read-only. Not for writing notes (/distill), for searching the current project's code, or for the memory files of Claude Code.
+description: Look up what the Obsidian vault (~/dev/vault/notes) already holds on a topic - knowledge notes first (problems with their cause, patch and verification; decisions), then past session notes - and answer with the notes named and dated. Use when the user says recall, "전에 이런 적 있었나", "보관함에서 찾아봐", or asks what was done or decided before about something. Read-only. Not for writing notes (/distill), for searching the current project's code, or for the memory files of Claude Code.
 argument-hint: <topic, error text, file name or task id>
 disable-model-invocation: true
 ---
@@ -9,16 +9,16 @@ disable-model-invocation: true
 
 Arguments: `$ARGUMENTS`.
 
-The vault is `C:\dev\vault\notes`. This skill only reads: it writes nothing, there or
+The vault is `~/dev/vault/notes`. This skill only reads: it writes nothing, there or
 anywhere else. No argument: ask in one line what to look for, and stop.
 
 ## 1. Search, in this order
 - `knowledge/` first: hand-written, verified notes, one problem or decision each. Glob
-  `C:/dev/vault/notes/knowledge/*.md` and read the file names (short Korean sentences),
+  `~/dev/vault/notes/knowledge/*.md` and read the file names (short Korean sentences),
   then Grep the topic's words, error text, file names and task ids there. Read the notes
   that match in full. Their frontmatter says `status` (`open`, `resolved`, `decided`) and
   the day (`found` or `decided`).
-- Then `sessions/`: Grep under `C:/dev/vault/notes/sessions` for the same terms, file
+- Then `sessions/`: Grep under `~/dev/vault/notes/sessions` for the same terms, file
   names first, then the matching lines with a few lines of context. Never read a whole
   session note: they run to thousands of lines. The frontmatter gives `title`, `project`,
   `started`, `ended` and `files_changed`; the conversation is under `## 대화`.

@@ -160,16 +160,37 @@ CODE_EXT = {
 # "Claude's own" means under the home's .claude (transcripts and memory live in projects/):
 # a project's own `.claude/plans/` or `memory/` folder holds files like any other folder.
 _OWN = (
-    "^"
+    ("^" if os.name == "nt" else "^/")  # a POSIX home starts at the root (no drive)
     + r"[\\/]".join(
         re.escape(part) for part in re.split(r"[\\/]+", os.path.expanduser("~")) if part
     )
     + r"[\\/]\.claude[\\/](projects|plans|todos)[\\/]"
 )
-IGNORED_PATH = re.compile(
-    r"([\\/]AppData[\\/]Local[\\/]Temp[\\/])|(" + _OWN + ")", re.IGNORECASE
+
+
+# The temp folder: Windows' %TEMP% by its path; elsewhere the temp folder of this process
+# ($TMPDIR, as tempfile finds it) and the system's /tmp and /var/tmp.
+def temp_pattern(root: str) -> str:
+    """The POSIX temp folders: `root` (this process's temp folder), /tmp and /var/tmp. A
+    root of / or of the home (a TMPDIR set by mistake) is not taken: it would make every
+    path, or the whole home, scratch."""
+    root = root.rstrip("/")
+    home = os.path.expanduser("~").rstrip("/")
+    roots = ["/tmp", "/var/tmp"]
+    if root and root != home and root not in roots:
+        roots.insert(0, root)
+    return "^(" + "|".join(re.escape(r) for r in roots) + ")/"
+
+
+_TEMP = (
+    r"[\\/]AppData[\\/]Local[\\/]Temp[\\/]"
+    if os.name == "nt"
+    else temp_pattern(str(temp_root()))
 )
-CLAUDE_OWN_PATH = re.compile(_OWN, re.IGNORECASE)
+IGNORED_PATH = re.compile(
+    "(" + _TEMP + ")|(" + _OWN + ")", re.IGNORECASE if os.name == "nt" else 0
+)
+CLAUDE_OWN_PATH = re.compile(_OWN, re.IGNORECASE if os.name == "nt" else 0)
 
 
 def absolute(path: str, cwd: str) -> str:
@@ -224,7 +245,14 @@ def ignored_path(state: dict[str, Any], path: str, cwd: str) -> bool:
         CLAUDE_OWN_PATH.search(given) or IGNORED_PATH.search(given)
     ):
         return False  # decided without any I/O (a stalled share must not time the hook out)
-    for p in (given, os.path.realpath(given)):
+    try:
+        real = os.path.realpath(given)
+    except (
+        OSError,
+        ValueError,
+    ):  # cannot be resolved (POSIX: an embedded NUL): not certain
+        return False
+    for p in (given, real):
         if CLAUDE_OWN_PATH.search(p):
             continue
         if not IGNORED_PATH.search(p):
@@ -3984,7 +4012,16 @@ def _in_repository(path: str, base: str) -> bool:
     """Whether `path` lies in the repository `base`, however it is spelled: as written, and
     with links, junctions and 8.3 short names resolved. A path that cannot be resolved counts
     as inside (the question is whether to refuse). A UNC path is never resolved (a stalled
-    share must not time the hook out)."""
+    share must not time the hook out). Elsewhere than Windows a path has none of those
+    spellings: as written, then with links resolved."""
+    if os.name != "nt":
+        plain = os.path.abspath(path)
+        if _inside(plain, base):
+            return True
+        try:
+            return _inside(os.path.realpath(plain), os.path.realpath(base))
+        except (OSError, ValueError):
+            return True
     spelled = path.replace("/", "\\")
     for prefix in ("\\\\?\\", "\\\\.\\"):  # the device forms of a local path
         if spelled.startswith(prefix):
