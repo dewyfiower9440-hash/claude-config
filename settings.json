@@ -401,7 +401,7 @@
     "pyright-lsp@claude-plugins-official": true
   },
   "autoUpdatesChannel": "stable",
-  "theme": "light",
+  "theme": "dark-ansi",
   "switchModelsOnFlag": false,
   "agentPushNotifEnabled": true,
   "autoMode": {
