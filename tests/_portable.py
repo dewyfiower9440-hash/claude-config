@@ -11,9 +11,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
-# The projects folder: C:/dev on Windows, ~/dev elsewhere (CLAUDE_DEV_ROOT overrides both).
+# The projects folder: C:/dev on Windows, ~/dev elsewhere (CLAUDE_PROJECTS_ROOT overrides both).
 DEV_ROOT = Path(
-    os.environ.get("CLAUDE_DEV_ROOT")
+    os.environ.get("CLAUDE_PROJECTS_ROOT")
     or ("C:/dev" if WINDOWS else str(Path.home() / "dev"))
 )
 
@@ -80,15 +80,31 @@ LOCK_SOURCE = (
 
 
 @contextmanager
-def replace_fails(path: Path) -> Iterator[None]:
-    """For the block, replacing or moving `path` (os.replace) fails: on Windows the file is
-    held open; elsewhere its folder is made read-only (a rename needs a writable folder).
-    Not under root, which ignores folder permissions."""
+def replace_fails(path: Path, windows: str = "open") -> Iterator[None]:
+    """For the block, replacing or moving `path` (os.replace) fails. Windows: the file is
+    held open (`windows="open"`) or made read-only (`"readonly"`). Elsewhere its folder
+    refuses changes: read-only for an ordinary user; for root, which ignores permissions,
+    the immutable attribute (`chattr +i`, also on tmpfs)."""
     if WINDOWS:
-        with open(path, "rb"):
+        if windows == "open":
+            with open(path, "rb"):
+                yield
+            return
+        mode = path.stat().st_mode
+        os.chmod(path, stat.S_IREAD)
+        try:
             yield
+        finally:
+            os.chmod(path, mode)
         return
     folder = path.parent
+    if os.geteuid() == 0:
+        subprocess.run(["chattr", "+i", str(folder)], check=True)
+        try:
+            yield
+        finally:
+            subprocess.run(["chattr", "-i", str(folder)], check=True)
+        return
     mode = folder.stat().st_mode
     os.chmod(folder, stat.S_IREAD | stat.S_IEXEC)
     try:

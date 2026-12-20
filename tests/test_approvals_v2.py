@@ -8,17 +8,18 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HOOKS = HERE.parent / "hooks"
 sys.path.insert(0, str(HERE))  # python -I drops the script's folder
 import inproc
+from _portable import replace_fails
 
 # Under the gate every run has its own folder for these (run_all.GATE_TMP_ROOT, inside
 # tests/ as before); alone, tests/ itself.
@@ -1098,10 +1099,9 @@ for name, change in (
 v2_save()
 s, p = v2_approve()
 aid = (state_of(s).get("approval") or {}).get("approval_id")
-# Replacing the store fails: Windows: a read-only file; elsewhere: a read-only folder.
-_locked = V2HOME / ap.STORE_NAME if os.name == "nt" else V2HOME
-_mode = _locked.stat().st_mode
-os.chmod(_locked, stat.S_IREAD | (0 if os.name == "nt" else stat.S_IEXEC))
+# Replacing the store fails: Windows: a read-only file; elsewhere: its folder refuses it.
+_blocked = ExitStack()
+_blocked.enter_context(replace_fails(V2HOME / ap.STORE_NAME, windows="readonly"))
 sr, pr = v2_prompt("revoke task:widget")
 check(
     "T20 failed revocation reported as not global",
@@ -1113,7 +1113,7 @@ check(
     v2_store().load().records[aid]["state"],
     "ACTIVE",
 )
-os.chmod(_locked, _mode)
+_blocked.close()
 
 # ---- T21 / T9 corrupt store: every protected write and issuance refused
 good = (V2HOME / ap.STORE_NAME).read_bytes()

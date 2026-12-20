@@ -9,18 +9,20 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
 HOOKS = HERE.parent / "hooks"
 sys.path.insert(0, str(HOOKS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import approvals as ap
+from _portable import replace_fails
 
 # Under the gate every run has its own folder for these (run_all.GATE_TMP_ROOT, inside
 # tests/ as before); alone, tests/ itself.
@@ -567,9 +569,8 @@ check(
 s = fresh()
 s.update(lambda rs: ap.issue(rs, r, NOW))
 # readable, but replacing it fails (Windows: a read-only file; elsewhere: its folder)
-_locked = s.path if os.name == "nt" else s.path.parent
-_mode = _locked.stat().st_mode
-os.chmod(_locked, stat.S_IREAD | (0 if os.name == "nt" else stat.S_IEXEC))
+_blocked = ExitStack()
+_blocked.enter_context(replace_fails(s.path, windows="readonly"))
 check(
     "T20 write failure surfaces as StoreWriteFailed",
     raises(
@@ -585,7 +586,7 @@ check(
     s.load().records[r["approval_id"]]["state"],
     "ACTIVE",
 )
-os.chmod(_locked, _mode)
+_blocked.close()
 
 # ---- T16 / T17 concurrency between processes (lock held by the test, then released)
 HELPER = r"""

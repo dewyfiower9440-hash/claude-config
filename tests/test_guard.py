@@ -273,7 +273,9 @@ HOME = os.path.expanduser("~").replace("\\", "/")
 CLAUDE = f"{HOME}/.claude"
 WIN = os.name == "nt"
 # The projects folder the guard protects by default: C:/dev on Windows, ~/dev elsewhere.
-DEV = "C:/dev" if WIN else f"{HOME}/dev"
+DEV = (
+    os.environ.get("CLAUDE_PROJECTS_ROOT") or ("C:/dev" if WIN else f"{HOME}/dev")
+).replace("\\", "/")  # the guard's PROJECTS_ROOT reads the same switch
 ELSEWHERE = f"{DEV}/some-project"
 # Cases that spell a Windows path (a drive, Git Bash's /c/, a backslash) or run cmd.exe or
 # PowerShell are judged on Windows only; elsewhere the same protections are checked with
@@ -1634,13 +1636,16 @@ R_DENY += [
 ]
 if not WIN:  # the POSIX spellings of the Windows-only cases above
     _TEMP_ROOT = tempfile.gettempdir()
-    R_DENY += [
-        sh("rm -rf ~/dev"),
-        sh("rm -rf ~/dev/"),
-        sh("rm -rf $HOME/dev/*"),
+    R_DENY += [  # the projects folder as configured (root's sessions: /home/csh/dev)
+        sh(f"rm -rf {DEV}"),
+        sh(f"rm -rf {DEV}/"),
+        sh(f"rm -rf {DEV}/*"),
         sh("rm -rf {~,~/dev}"),
-        sh(f"rm -rf {HOME}/dev"),
-        sh("nice -n 5 rm -rf ~/dev"),
+        sh(f"nice -n 5 rm -rf {DEV}"),
+    ]
+    if DEV == f"{HOME}/dev":  # the home-relative spellings, where they name it
+        R_DENY += [sh("rm -rf ~/dev"), sh("rm -rf ~/dev/"), sh("rm -rf $HOME/dev/*")]
+    R_DENY += [
         sh(f"cat {_TEMP_ROOT}/claude-discipline/x.json"),
     ]
     R_ASK += [sh("find ~/dev -delete")]

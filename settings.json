@@ -4,7 +4,8 @@
     "BASH_MAX_TIMEOUT_MS": "1200000",
     "CLAUDE_REVIEW_GATE": "1",
     "CLAUDE_COMMIT_REVIEW": "block",
-    "CLAUDE_STATE_TTL_DAYS": "95"
+    "CLAUDE_STATE_TTL_DAYS": "95",
+    "CLAUDE_PROJECTS_ROOT": "/home/csh/dev"
   },
   "permissions": {
     "allow": [
@@ -248,7 +249,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/guard.py",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/guard.py",
             "timeout": 15,
             "onFailure": "block"
           }
@@ -259,7 +260,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py pre",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/discipline.py pre",
             "timeout": 30,
             "onFailure": "block"
           }
@@ -272,7 +273,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py post",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/discipline.py post",
             "timeout": 150
           }
         ]
@@ -283,7 +284,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/notify.py start",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/notify.py start",
             "timeout": 5
           }
         ]
@@ -292,7 +293,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py prompt",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/discipline.py prompt",
             "timeout": 30
           }
         ]
@@ -303,7 +304,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/notify.py stop",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/notify.py stop",
             "timeout": 10
           }
         ]
@@ -312,7 +313,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py stop",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/discipline.py stop",
             "timeout": 60
           }
         ]
@@ -323,7 +324,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/notify.py attn",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/notify.py attn",
             "timeout": 10
           }
         ]
@@ -335,7 +336,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py fail",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/discipline.py fail",
             "timeout": 60
           }
         ]
@@ -346,7 +347,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py agent-start",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/discipline.py agent-start",
             "timeout": 30
           }
         ]
@@ -357,7 +358,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/discipline.py agent-stop",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/discipline.py agent-stop",
             "timeout": 30
           }
         ]
@@ -368,7 +369,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/handoff.py end",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/handoff.py end",
             "timeout": 5
           }
         ]
@@ -389,7 +390,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /home/csh/.claude/hooks/session_context.py",
+            "command": "/home/csh/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3.13 -I /root/.claude/hooks/session_context.py",
             "timeout": 15
           }
         ]

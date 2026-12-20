@@ -145,9 +145,9 @@ MEASURED_S = {
     "test_review_binding": 49,
 }
 # Where a run's `_gate-<pid>-*` folder is made (see run_tests): the projects folder, outside
-# the temp folder (C:/dev on Windows, ~/dev elsewhere; CLAUDE_DEV_ROOT overrides both).
+# the temp folder (C:/dev on Windows, ~/dev elsewhere; CLAUDE_PROJECTS_ROOT overrides both).
 WORK_PARENT = Path(
-    os.environ.get("CLAUDE_DEV_ROOT")
+    os.environ.get("CLAUDE_PROJECTS_ROOT")
     or ("C:/dev" if os.name == "nt" else str(Path.home() / "dev"))
 )
 VERDICT = "FAILURES: 0"  # the line every module prints last when all its checks passed

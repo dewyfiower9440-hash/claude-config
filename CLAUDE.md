@@ -2,7 +2,7 @@
 
 ## 0. Language & workspace
 - Talk to me in Korean. Code, comments, identifiers, commit messages and PR text are in English.
-- All development lives under `~/dev/<project>` (`/home/csh/dev`, Fedora Linux, bash; until 2026-12-20 `C:\dev` on Windows with PowerShell 5.1 + Git Bash, whose rules the hooks still keep). Shared tools live in `~/dev/tools` (scaffold, db-mcp, github-mcp-server). Long-running jobs are systemd user units and timers. Do not write outside `~/dev` unless asked.
+- All development lives under `~/dev/<project>` (`/home/csh/dev`, Fedora Linux, bash; until 2026-12-20 `C:\dev` on Windows with PowerShell 5.1 + Git Bash, whose rules the hooks still keep). Shared tools live in `~/dev/tools` (scaffold, db-mcp, github-mcp-server). Claude Code runs as root (`/root/.claude` is the live configuration; `CLAUDE_PROJECTS_ROOT=/home/csh/dev` in settings.json `env`); the repositories under `/home/csh/dev` belong to csh. Do not write outside `~/dev` unless asked.
 - Toolchain: Python = `uv` only; Node = `pnpm` only; PowerShell = PSScriptAnalyzer + Pester 5+. Language details live in `~/.claude/rules/*.md`; each is path-scoped (`paths:` frontmatter) and loads only when a matching file is read or edited. A project's own `## Verification` gate takes precedence over the generic quality gate named in a language rule.
 
 ## 1. How I work (habits that are not optional)

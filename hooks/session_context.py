@@ -43,7 +43,9 @@ NOTES_CHARS = 1200  # all notes together; the rest of the cap is the main plan's
 PLAN_READ_CHARS = 262144  # a plan's frontmatter and steps are near its top
 LISTED_PROJECTS = 30
 # The projects folder: C:/dev on Windows, ~/dev elsewhere (CLAUDE_PROJECTS_ROOT overrides).
-DEFAULT_PROJECTS_ROOT = (
+# (read at start: the vault's knowledge folder below follows it; root's sessions set it
+# to /home/csh/dev in settings.json `env`, since root's home is not where the projects are)
+DEFAULT_PROJECTS_ROOT = os.environ.get("CLAUDE_PROJECTS_ROOT") or (
     "C:/dev" if os.name == "nt" else os.path.expanduser("~").rstrip("/") + "/dev"
 )
 HEADER = "[session-context] 자동 주입된 작업 상태 (SessionStart hook)"
